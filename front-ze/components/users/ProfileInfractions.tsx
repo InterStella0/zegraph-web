@@ -1,4 +1,5 @@
 'use client';
+import {censorText} from "utils/censor";
 
 import { use, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
@@ -131,7 +132,7 @@ export default function ProfileInfractions({ profilePromise, infractionsPromise 
                                             </TableCell>
                                             <TableCell className="whitespace-normal">
                                                 <p className={cn("text-sm", !row.reason && "italic text-muted-foreground")}>
-                                                    {row.reason || t('noReason')}
+                                                    {censorText(row.reason) || t('noReason')}
                                                 </p>
                                                 <div className="mt-1 flex flex-wrap gap-1">
                                                     {row.restrictions.length > 0 ? row.restrictions.map(name => (

@@ -17,10 +17,10 @@ import dayjs from "lib/dayjs";
 import {PlayerMostPlayedMap, PlayerProfilePicture, PlayerRegionTime, PlayerSessionPage} from "types/players.ts";
 import {Server} from "types/community.ts";
 import ResolvePlayerInformation from "./ResolvePlayerInformation.tsx";
-import {AdSpot} from "components/ui/AdSpot";
 import {JsonLd} from "components/common/JsonLd";
 import getServerUser from "../../../../getServerUser";
 import {recordView} from "lib/recordView";
+import {censorText} from "utils/censor";
 
 export async function generateMetadata({ params}: {
     params: Promise<{ server_slug: string, player_id: string }>
@@ -62,7 +62,7 @@ export async function generateMetadata({ params}: {
         if (region)
             description += ` Mainly plays during ${region.name} time.`
         return {
-            title: `${player.name} on ${server.community_name}`,
+            title: `${censorText(player.name)} on ${server.community_name}`,
             description,
             path: playerPath,
             social: {images: [pfp?.full ?? ""], noTwitter: true},
@@ -101,7 +101,7 @@ export default async function Page({ params, searchParams }: {
     const jsonLd = found && {
         "@context": "https://schema.org",
         "@type": "Person",
-        "name": found.name,
+        "name": censorText(found.name),
         "identifier": found.id.toString(),
         "memberOf": {
             "@type": "Organization",
@@ -121,7 +121,6 @@ export default async function Page({ params, searchParams }: {
         <>
             <JsonLd data={jsonLd} />
             <div className="p-4">
-                <AdSpot className="mb-4" />
                 <ResolvePlayerInformation
                     serverPlayerPromise={serverPlayerPromise}
                     userPromise={getServerUser()}

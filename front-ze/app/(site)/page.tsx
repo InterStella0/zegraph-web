@@ -2,6 +2,7 @@ import CommunityList, {CommunityListLoading} from "./CommunityList";
 import {getCommunity} from "app/getCommunity";
 import {Suspense} from "react";
 import {AdSpot} from "components/ui/AdSpot";
+import {ADS_ENABLED} from "utils/ads";
 import HomePopulationRadar from "components/home/HomePopulationRadar";
 import HomeFaq from "components/home/HomeFaq";
 import {fetchGlobalContinents, fetchPopulationSeed} from "components/home/homeData";
@@ -47,8 +48,11 @@ export default async function Page() {
 
     return <>
         <JsonLd data={jsonLd} />
-        <div className="min-h-screen py-2 sm:py-4">
-            <div className="container max-w-screen-xl mx-auto px-1 sm:px-4">
+        <div className="min-h-screen py-2 sm:py-4 flex justify-center gap-6">
+            {ADS_ENABLED && <aside className="hidden min-[1680px]:block w-[160px] shrink-0">
+                <AdSpot vertical className="sticky top-20" />
+            </aside>}
+            <div className="container max-w-screen-xl px-1 sm:px-4 min-w-0">
                 <div className="flex flex-col gap-4 sm:gap-6">
                     <div className="text-center px-1 sm:px-0">
                         <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold text-primary mb-2 break-words">
@@ -61,7 +65,7 @@ export default async function Page() {
                             {t('tracking')}
                         </p>
                     </div>
-                    <AdSpot className="w-full" />
+                    <AdSpot className="w-full min-[1680px]:hidden" />
                     <HomePopulationRadar continentsPromise={continentsPromise} populationPromise={populationPromise} />
                     <section>
                         <Suspense fallback={<CommunityListLoading />}>
@@ -73,6 +77,9 @@ export default async function Page() {
                     </Suspense>
                 </div>
             </div>
+            {ADS_ENABLED && <aside className="hidden min-[1680px]:block w-[160px] shrink-0">
+                <AdSpot vertical className="sticky top-20" />
+            </aside>}
         </div>
     </>
 }

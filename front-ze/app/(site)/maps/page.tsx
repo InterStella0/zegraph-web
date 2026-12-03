@@ -5,7 +5,6 @@ import GlobalLiveMatch, {GlobalLiveMatchLoading} from "components/maps/global/Gl
 import {prefetchTopLiveMatch} from "components/maps/global/liveMatch";
 import GlobalMapsIndex, {GlobalMapsIndexLoading} from "components/maps/global/GlobalMapsIndex";
 import {GLOBAL_MAPS_DEFAULT_SORT} from "components/maps/global/constants";
-import {AdSpot} from "components/ui/AdSpot";
 import {fetchApiUrl, socialMeta} from "utils/generalUtils.ts";
 import getServerUser from "app/getServerUser.ts";
 import {getCommunity} from "app/getCommunity";
@@ -34,7 +33,6 @@ export default async function Page() {
             <Suspense fallback={<GlobalLiveMatchLoading/>}>
                 <GlobalLiveMatch userPromise={userPromise} topLiveMatchPromise={topLiveMatchPromise}/>
             </Suspense>
-            <AdSpot className="my-4"/>
             <Suspense fallback={<GlobalMapsIndexLoading/>}>
                 <GlobalMapsIndex initialDataPromise={globalMapsPromise} userPromise={userPromise}/>
             </Suspense>

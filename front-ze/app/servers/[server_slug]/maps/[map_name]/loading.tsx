@@ -1,6 +1,5 @@
 import {ReactNode} from "react";
 import { Card } from "components/ui/card";
-import { AdSpot } from "components/ui/AdSpot";
 import MapHeader from "components/maps/MapHeader.tsx";
 import MapAnalyzeAttributes from "components/maps/MapAnalyzeAttributes.tsx";
 import MapHeatRegion from "components/maps/MapHeatRegion.tsx";
@@ -42,9 +41,6 @@ export function MapDetailGrid({ music, viewsPromise, seeds = {} }: {
             </div>
             <div className="col-span-12">
                 {music}
-            </div>
-            <div className="col-span-12">
-                <AdSpot />
             </div>
             <div className="col-span-12">
                 <Card>

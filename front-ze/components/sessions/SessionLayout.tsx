@@ -1,7 +1,6 @@
 'use client'
 import {ReactNode, useEffect, useState} from "react";
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from "components/ui/card";
-import {AdSpot} from "components/ui/AdSpot";
 import {ScreenReaderOnly} from "components/ui/ScreenReaderOnly";
 import LoginLocked from "components/ui/LoginLocked";
 
@@ -9,8 +8,6 @@ export function SessionLayout({ header, main, side }: { header: ReactNode, main:
     return (
         <div className="min-h-screen p-4 md:p-6 lg:p-8">
             {header}
-
-            <AdSpot className="my-4" />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-6">
                 <div className="lg:col-span-7 xl:col-span-8 space-y-6">

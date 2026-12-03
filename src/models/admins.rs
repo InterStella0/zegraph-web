@@ -579,6 +579,12 @@ pub struct UpdateServerMetadataPayload {
 }
 
 #[derive(Debug, Serialize, Deserialize, Object)]
+pub struct MoveServerAddressPayload {
+    pub ip: String,
+    pub port: i16,
+}
+
+#[derive(Debug, Serialize, Deserialize, Object)]
 pub struct SetServerCommunityPayload {
     /// UUID string to assign, or null/empty string to detach
     pub community_id: Option<String>,

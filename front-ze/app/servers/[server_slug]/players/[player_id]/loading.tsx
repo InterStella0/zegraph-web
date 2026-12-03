@@ -1,5 +1,4 @@
 import { Skeleton } from "components/ui/skeleton";
-import { AdSpot } from "components/ui/AdSpot";
 
 const BLOCKS = [
     ["col-span-12", "h-[71px] sm:h-[50px] md:h-[56px]"],
@@ -15,7 +14,6 @@ const BLOCKS = [
 export default function Loading() {
     return (
         <div className="p-4">
-            <AdSpot className="mb-4" />
             <div className="grid grid-cols-12 gap-4">
                 {BLOCKS.map(([span, height]) => (
                     <div key={height} className={span}>

@@ -33,6 +33,7 @@ import {
 } from "types/players.ts";
 import dayjs from "lib/dayjs";
 import {recordView} from "lib/recordView";
+import {censorText} from "utils/censor";
 
 const fetchPfp = (steamid: string): Promise<PlayerProfilePicture | null> =>
     orNull(fetchUrl(`/players/${steamid}/pfp`, { next: { revalidate: oneDay } }))
@@ -46,7 +47,7 @@ export async function generateMetadata({ params }: {
     const profile: ProfileResponse = await fetchApiUrl(`/players/${player_id}/profile`);
     const { summary } = profile
     const global = summary.global
-    const name = profile.name || tHeader('unknownUser')
+    const name = censorText(profile.name) || tHeader('unknownUser')
 
     const hours = formatHours(summary.total_playtime)
     const clauses: string[] = [summary.server_count

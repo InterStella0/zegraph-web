@@ -21,6 +21,7 @@ import {getLocale, getTranslations} from "next-intl/server";
 import {DayjsLocaleProvider} from "components/providers/DayjsLocaleProvider";
 import {SignedInProvider} from "components/auth/SignedIn";
 import {GAME_ORDER, GAMES} from "utils/games";
+import {ADS_ENABLED, ADSENSE_CLIENT_ID} from "utils/ads";
 
 export async function generateMetadata(): Promise<Metadata> {
     const t = await getTranslations('metadata');
@@ -50,16 +51,19 @@ export default async function RootLayout({children}: {children: ReactNode}) {
     const donorBanner = getDonorBanner();
     const locale = await getLocale();
     const signedIn = await hasSession();
-    const adsEnabled = process.env.NEXT_PUBLIC_AD_SHOW?.toUpperCase() !== "FALSE"
-        && !!process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID
-        && !!process.env.NEXT_PUBLIC_ADSENSE_AD_SLOT;
     return (
         <html lang={locale} className={inter.variable} data-auth={signedIn ? "1" : undefined} suppressHydrationWarning>
             <head>
                 <link rel="icon" href="/favicon.ico" sizes="any" />
                 <meta name="theme-color" content="#f48fb1" />
-                {adsEnabled && (
-                    <script async custom-element="amp-ad" src="https://cdn.ampproject.org/v0/amp-ad-0.1.js"></script>
+                {/* A plain tag rather than next/script: AdSense rejects the data-nscript attribute next/script adds.
+                    This script also shows Google's consent message to EU/UK visitors once it is set up in AdSense. */}
+                {ADS_ENABLED && (
+                    <script
+                        async
+                        src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_CLIENT_ID}`}
+                        crossOrigin="anonymous"
+                    ></script>
                 )}
             </head>
             <body>

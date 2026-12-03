@@ -1,5 +1,4 @@
 import {Card} from "components/ui/card";
-import {AdSpot} from "components/ui/AdSpot";
 import MapAnalyzeAttributes from "components/maps/MapAnalyzeAttributes.tsx";
 import MapMusicSection from "components/maps/MapMusicSection.tsx";
 import MapSessionList from "components/maps/MapSessionList.tsx";
@@ -36,9 +35,6 @@ export default function GlobalMapGrid({ loggedIn = false, viewsPromise, seeds }:
             </div>
             <div className="col-span-12">
                 {seeds && <MapMusicSection musicsPromise={seeds.musics} />}
-            </div>
-            <div className="col-span-12">
-                <AdSpot />
             </div>
             <div className="col-span-12">
                 <Card>

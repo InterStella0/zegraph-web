@@ -49,7 +49,9 @@ export default function ResolvePlayerInformation({ serverPlayerPromise, userProm
     return <PlayerStatsPatchProvider>
         <PlayerStatSeedsProvider promises={statSeeds}>
         <PlayerPeriodProvider serverId={server.id} playerId={player.id}>
-            <div className="grid grid-cols-12 gap-4">
+            {/* Dense packing: on xl the card is 8 columns, and the first stat card fills the 4 beside it
+                rather than the ad leaving that space empty. */}
+            <div className="grid grid-cols-12 gap-4 grid-flow-row-dense">
                 <div className="col-span-12">
                     <PeriodSelector />
                 </div>
