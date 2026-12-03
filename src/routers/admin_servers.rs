@@ -555,6 +555,147 @@ impl AdminServersApi {
         response!(ok row.into())
     }
 
+    /// Move a server to a new IP:port, keeping its ID and all its data. Requires the `superuser`
+    /// role.
+    ///
+    /// The new address gets a tracked `server_browser` entry (the existing one, or a copy of the old
+    /// entry's settings) and the old entry is kept with tracking off. The scraper picks the new address up
+    /// on its next server list pass (a few minutes). Rejected for a server with no `server_browser`
+    /// entry at either address, since its address comes from its source and would be overwritten.
+    #[oai(path = "/admin/servers-list/:server_id/address", method = "put")]
+    async fn move_server_address(
+        &self,
+        Data(data): Data<&AppData>,
+        TokenBearer(user_token): TokenBearer,
+        Path(server_id): Path<String>,
+        Json(payload): Json<MoveServerAddressPayload>,
+    ) -> Response<AdminServer> {
+        require!(check_superuser(data, user_token.id).await, "Unauthorized", ErrorCode::Forbidden);
+        let ip = payload.ip.trim().to_string();
+        if ip.is_empty() {
+            return response!(err "IP is required", ErrorCode::BadRequest);
+        }
+        if payload.port < 1 {
+            return response!(err "Port must be between 1 and 32767", ErrorCode::BadRequest);
+        }
+        let port = payload.port;
+
+        let mut tx = or_ise!(data.pool.begin().await, e => "Failed to start transaction: {}", e);
+
+        let Some(current) = or_rollback!(tx, sqlx::query!(
+            "SELECT server_ip, server_port, readable_link FROM server WHERE server_id = $1 FOR UPDATE",
+            server_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await, e => "Failed to load server: {}", e) else {
+            let _ = tx.rollback().await;
+            return response!(err "Server not found", ErrorCode::NotFound);
+        };
+
+        let taken_by = or_rollback!(tx, sqlx::query_scalar!(
+            "SELECT server_id FROM server WHERE server_ip = $1 AND server_port = $2 AND server_id <> $3",
+            ip,
+            i32::from(port),
+            server_id,
+        )
+        .fetch_optional(&mut *tx)
+        .await, e => "Failed to check address: {}", e);
+        if let Some(other) = taken_by {
+            let _ = tx.rollback().await;
+            return response!(err &format!("{ip}:{port} already belongs to server {other}"), ErrorCode::BadRequest);
+        }
+
+        let old_ip = current.server_ip.unwrap_or_default();
+        let old_port = current.server_port.and_then(|p| i16::try_from(p).ok()).unwrap_or(0);
+        let moving = (old_ip.as_str(), old_port) != (ip.as_str(), port);
+
+        let has_new = or_rollback!(tx, sqlx::query_scalar!(
+            r#"SELECT EXISTS(SELECT 1 FROM server_browser WHERE ip = $1 AND port = $2) AS "exists!""#,
+            ip,
+            port,
+        )
+        .fetch_one(&mut *tx)
+        .await, e => "Failed to check server_browser: {}", e);
+
+        if has_new {
+            or_rollback!(tx, sqlx::query!(
+                "UPDATE server_browser SET tracking = TRUE, failed_counter = 0 WHERE ip = $1 AND port = $2",
+                ip,
+                port,
+            )
+            .execute(&mut *tx)
+            .await, e => "Failed to update server_browser entry: {}", e);
+        } else {
+            let added = or_rollback!(tx, sqlx::query!(
+                r#"
+                INSERT INTO server_browser (ip, port, tracking, aggressive, failed_counter, cooldown_type)
+                SELECT $3, $4, TRUE, aggressive, 0, cooldown_type
+                FROM server_browser WHERE ip = $1 AND port = $2
+                "#,
+                old_ip,
+                old_port,
+                ip,
+                port,
+            )
+            .execute(&mut *tx)
+            .await, e => "Failed to add server_browser entry: {}", e);
+            if added.rows_affected() == 0 {
+                let _ = tx.rollback().await;
+                return response!(
+                    err "This server has no server browser entry, its address comes from its source",
+                    ErrorCode::BadRequest
+                );
+            }
+        }
+
+        if moving {
+            or_rollback!(tx, sqlx::query!(
+                "UPDATE server_browser SET tracking = FALSE WHERE ip = $1 AND port = $2",
+                old_ip,
+                old_port,
+            )
+            .execute(&mut *tx)
+            .await, e => "Failed to stop tracking the old server_browser entry: {}", e);
+        }
+
+        or_rollback!(tx, sqlx::query!(
+            "UPDATE server SET server_ip = $2, server_port = $3 WHERE server_id = $1",
+            server_id,
+            ip,
+            i32::from(port),
+        )
+        .execute(&mut *tx)
+        .await, e => "Failed to move server: {}", e);
+
+        let row = or_rollback!(tx, sqlx::query_as!(
+            AdminServerRow,
+            r#"
+            SELECT s.server_id, s.server_name, s.server_fullname, s.server_ip, s.server_port,
+                   s.community_id, s.online, s.readable_link, s.external_source_url,
+                   sm.server_website, sm.server_discord_link, sm.server_source,
+                   sm.timezone, sm.game, sm.source_by_id
+            FROM server s
+            LEFT JOIN server_metadata sm ON sm.server_id = s.server_id
+            WHERE s.server_id = $1
+            "#,
+            server_id,
+        )
+        .fetch_one(&mut *tx)
+        .await, e => "Failed to reload server: {}", e);
+
+        or_ise!(tx.commit().await, e => "Failed to commit address move: {}", e);
+
+        drop_cached_response(&data.cache, &format!("find_server_detail:{server_id}")).await;
+        if let Some(link) = current.readable_link {
+            drop_cached_response(&data.cache, &format!("find_server_detail:{link}")).await;
+        }
+        if moving {
+            tracing::info!("Server {server_id} moved {old_ip}:{old_port} -> {ip}:{port}");
+        }
+
+        response!(ok row.into())
+    }
+
     /// Assign or clear a server's community. Requires the `superuser` role.
     #[oai(path = "/admin/servers-list/:server_id/community", method = "put")]
     async fn set_server_community(

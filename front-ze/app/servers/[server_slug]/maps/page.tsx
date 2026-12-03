@@ -9,7 +9,6 @@ import {MapPlayedPaginated} from "types/maps.ts";
 import dayjs from "lib/dayjs";
 import {Suspense} from "react";
 import {getContinentStatsNow, getMatchNow} from "./util.ts";
-import {AdSpot} from "components/ui/AdSpot";
 
 export async function generateMetadata({ params}: {
     params: Promise<{ server_slug: string }>
@@ -40,7 +39,6 @@ export default async function Page({ params }){
         <Suspense fallback={<CurrentMatchSkeleton />}>
             <CurrentMatch serverPromise={server} mapCurrentPromise={matchData} playerContinentsPromise={playerContinents} userPromise={user} />
         </Suspense>
-        <AdSpot className="my-4" />
         <Suspense fallback={<MapsSearchIndex serverPromise={server} userPromise={user} idle />}>
             <MapsSearchIndex serverPromise={server} userPromise={user} initialDataPromise={mapsPromise} />
         </Suspense>

@@ -1,4 +1,5 @@
 'use client';
+import {censorText} from "utils/censor";
 
 import { GlobalPlaytimeSummary, ProfileResponse } from "types/community";
 import { PlayerProfilePicture, SteamProfileBackground } from "types/players";
@@ -165,7 +166,7 @@ export default function UserProfile({ profilePromise, pfpPromise, viewsPromise }
     const { steamid, name, summary } = profile;
     const global = useGlobalPlaytime(steamid, summary.global);
     const { rank, total_ranked_players, is_calculating, is_outdated } = global;
-    const displayName = name || t('unknownUser');
+    const displayName = censorText(name) || t('unknownUser');
 
     const wasCalculating = useRef(summary.global.is_calculating);
     useEffect(() => {

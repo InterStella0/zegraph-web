@@ -455,6 +455,7 @@ mod route_tests {
         ("GET", "/admin/audit-logs"),
         ("POST", "/admin/announcements/media"),
         ("PUT", "/admin/announcements/00000000-0000-0000-0000-000000000000"),
+        ("PUT", "/admin/servers-list/1/address"),
         // Login-only to deter scraping: auth is checked before the server/player lookup.
         ("GET", "/servers/1/players/76561198000000001/hours_of_day"),
         ("GET", "/servers/1/players/76561198000000001/online_heatmap"),

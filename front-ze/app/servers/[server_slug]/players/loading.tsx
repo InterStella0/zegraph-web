@@ -1,6 +1,5 @@
 import { ReactNode, Suspense } from "react";
 import { useTranslations } from "next-intl";
-import { AdSpot } from "components/ui/AdSpot";
 import { StatsCardsLoading } from "components/players/StatsCards";
 import { PlayerRankingsLoading } from "components/players/PlayerRankings";
 import { TopPerformersLoading } from "components/players/TopPerformers";
@@ -29,8 +28,6 @@ export function PlayersLayout({ stats, main, side }: { stats?: ReactNode, main?:
             </div>
 
             {section(stats, statsLoading)}
-
-            <AdSpot className="my-6" />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-8 space-y-6">

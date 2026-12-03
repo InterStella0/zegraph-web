@@ -1,4 +1,5 @@
 'use client'
+import {censorText} from "utils/censor";
 import {useTranslations} from 'next-intl';
 import {useState} from "react";
 import {Skeleton} from "components/ui/skeleton";
@@ -137,7 +138,7 @@ function InfractionCard({ row, onClick }: { row: PlayerInfraction, onClick: () =
                 </div>
 
                 <p className={`text-sm ${row.reason ? '' : 'italic text-muted-foreground'}`}>
-                    {row.reason || t('noReason')}
+                    {censorText(row.reason) || t('noReason')}
                 </p>
 
                 <div className="flex justify-between items-center flex-wrap mt-2 gap-2">

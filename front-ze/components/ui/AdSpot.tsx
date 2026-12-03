@@ -1,20 +1,48 @@
-import React from "react"
+'use client'
+import {useEffect, useRef, useState} from "react"
 import { cn } from "components/lib/utils"
+import {ADS_ENABLED, ADS_SHOWN, ADSENSE_AD_SLOT, ADSENSE_CLIENT_ID} from "utils/ads"
 
-export function AdSpot({ className }: { className?: string }) {
-  const adClient = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID
-  const adSlot = process.env.NEXT_PUBLIC_ADSENSE_AD_SLOT
-  const adShow = process.env.NEXT_PUBLIC_AD_SHOW
-  if (!adShow || adShow.toUpperCase() == "FALSE"){
+declare global {
+  interface Window { adsbygoogle?: unknown[] }
+}
+
+// Reserved up front so the page does not jump when the ad arrives; responsive units are taller on phones.
+const AD_HEIGHT = "min-h-[250px] sm:min-h-[90px]"
+const VERTICAL_AD_HEIGHT = "min-h-[600px]"
+// AdSense marks the <ins> as soon as its script takes the unit. Still unmarked by then, the script was
+// blocked, so the reserved space is given back (a late ad still renders, just with a shift).
+const BLOCKED_AFTER_MS = 5000
+
+export function AdSpot({ className, vertical = false }: { className?: string, vertical?: boolean }) {
+  const ref = useRef<HTMLModElement>(null)
+  const [blocked, setBlocked] = useState(false)
+
+  useEffect(() => {
+    // AdSense marks a filled <ins> with data-adsbygoogle-status; pushing for it again throws.
+    if (!ADS_ENABLED || !ref.current || ref.current.dataset.adsbygoogleStatus) return
+    // Hidden at this screen width (CSS picks between the side rails and the inline spot); filling it would waste an impression.
+    if (ref.current.offsetParent === null) return
+    try {
+      (window.adsbygoogle = window.adsbygoogle || []).push({})
+    } catch {
+      // Blocked by an ad blocker, or the unit was already filled.
+    }
+    const timer = setTimeout(() => setBlocked(!ref.current?.dataset.adsbygoogleStatus), BLOCKED_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [])
+
+  if (!ADS_SHOWN) {
     return null
   }
-  if (!adClient || !adSlot) {
+  if (!ADS_ENABLED) {
     return (
       <div className={cn(
         "relative flex items-center justify-center rounded-xl",
         "border border-dashed border-border",
         "bg-gradient-to-br from-muted/60 to-muted/30",
-        "min-h-[90px] overflow-hidden",
+        vertical ? VERTICAL_AD_HEIGHT : "min-h-[90px]",
+        "overflow-hidden",
         className
       )}>
         <div className="pointer-events-none absolute inset-0 opacity-[0.04] bg-[radial-gradient(ellipse_at_50%_50%,var(--primary),transparent_70%)]" />
@@ -32,16 +60,21 @@ export function AdSpot({ className }: { className?: string }) {
   }
 
   return (
-    <div className={cn("rounded-xl", className)}>
-      {React.createElement("amp-ad", {
-        width: "100vw",
-        height: "320",
-        type: "adsense",
-        "data-ad-client": adClient,
-        "data-ad-slot": adSlot,
-        "data-auto-format": "rspv",
-        "data-full-width": "",
-      }, React.createElement("div", { overflow: "" }))}
+    // An unfilled unit (no ad to show) collapses too.
+    <div className={cn(
+      "w-full overflow-hidden rounded-xl has-[ins[data-ad-status=unfilled]]:hidden",
+      !blocked && (vertical ? VERTICAL_AD_HEIGHT : AD_HEIGHT),
+      className,
+    )}>
+      <ins
+        ref={ref}
+        className="adsbygoogle"
+        style={{ display: "block" }}
+        data-ad-client={ADSENSE_CLIENT_ID}
+        data-ad-slot={ADSENSE_AD_SLOT}
+        data-ad-format={vertical ? "vertical" : "auto"}
+        data-full-width-responsive={vertical ? "false" : "true"}
+      />
     </div>
   )
 }

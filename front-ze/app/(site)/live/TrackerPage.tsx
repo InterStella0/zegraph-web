@@ -3,7 +3,6 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {useTranslations} from 'next-intl';
 import {Loader2, Pause, Play} from 'lucide-react';
 import {Button} from 'components/ui/button';
-import {AdSpot} from "components/ui/AdSpot";
 import ErrorCatch from "components/ui/ErrorMessage.tsx";
 import {useServerMap} from "components/ui/ServerProvider";
 import {cn} from "components/lib/utils";
@@ -194,8 +193,6 @@ export default function LiveServerTrackerPage() {
             </div>
 
             <FilterTabs value={filter} onChange={setFilter} counts={counts}/>
-
-            <AdSpot/>
 
             <EventList key={filter} events={visible} waiting={feed.connection === 'connecting'}/>
         </div>

@@ -8,7 +8,7 @@ import { Badge } from 'components/ui/badge';
 import { Input } from 'components/ui/input';
 import { Label } from 'components/ui/label';
 import { Switch } from 'components/ui/switch';
-import { Plus, Pencil, Trash2, Link2, Link2Off, Settings } from 'lucide-react';
+import { Plus, Pencil, Trash2, Link2, Link2Off, Settings, ArrowRightLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchApiUrl } from 'utils/generalUtils';
 import { sendJson } from 'lib/sendJson';
@@ -285,6 +285,46 @@ function EditMetadataDialog(props: CrudDialogProps<AdminServer>) {
   );
 }
 
+function MoveAddressDialog(props: CrudDialogProps<AdminServer>) {
+  const server = props.item;
+  const { form, bind, save, dialog } = useFormDialog(props, () => ({
+    ip: server?.server_ip ?? '',
+    port: server?.server_port ? String(server.server_port) : '27015',
+  }));
+  const { ip, port } = form;
+
+  const handleSubmit = () => {
+    if (!server) return;
+    if (!ip.trim()) { toast.error('IP is required'); return; }
+    const portNum = parseInt(port, 10);
+    if (isNaN(portNum) || portNum < 1 || portNum > 32767) {
+      toast.error('Port must be between 1 and 32767');
+      return;
+    }
+    return save(() => sendJson(`/admin/servers/raw/${server.server_id}/address`, 'PUT', { ip: ip.trim(), port: portNum }), 'Server address changed', (err) => toast.error(err instanceof Error ? err.message : 'Failed to change address'));
+  };
+
+  return (
+    <FormDialog
+      {...dialog}
+      className="max-w-sm"
+      title="Change Address"
+      description={serverLabel(server)}
+      onSubmit={handleSubmit}
+      submitLabel="Move"
+      footerClassName="flex justify-end gap-2"
+    >
+      <div className="grid grid-cols-[1fr_auto] gap-3">
+        <InputField label="IP Address *" {...bind('ip')} placeholder="1.2.3.4" />
+        <InputField label="Port *" {...bind('port')} type="number" min={1} max={32767} placeholder="27015" className="w-24" />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Keeps the server&apos;s ID and history. The new address is tracked in the server browser and the old entry stays with tracking off. The scraper switches over within a few minutes.
+      </p>
+    </FormDialog>
+  );
+}
+
 function SetCommunityDialog({ communities, ...props }: CrudDialogProps<AdminServer> & { communities: AdminCommunity[] }) {
   const server = props.item;
   const { form: { communityId }, set, save, dialog } = useFormDialog(props, () => ({
@@ -340,6 +380,7 @@ export default function ServersAdminPage() {
   const editNameDialog = useDialogTarget<AdminServer>();
   const setCommunityDialog = useDialogTarget<AdminServer>();
   const metadataDialog = useDialogTarget<AdminServer>();
+  const addressDialog = useDialogTarget<AdminServer>();
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -469,6 +510,7 @@ export default function ServersAdminPage() {
                     <RowActions>
                       <ActionItem icon={Pencil} onClick={() => editNameDialog.show(s)}>Edit Name & Link</ActionItem>
                       <ActionItem icon={Settings} onClick={() => metadataDialog.show(s)}>Edit Metadata</ActionItem>
+                      <ActionItem icon={ArrowRightLeft} onClick={() => addressDialog.show(s)}>Change Address</ActionItem>
                       <ActionItem icon={s.community_id ? Link2Off : Link2} onClick={() => setCommunityDialog.show(s)}>
                         {s.community_id ? 'Change Community' : 'Assign Community'}
                       </ActionItem>
@@ -496,6 +538,7 @@ export default function ServersAdminPage() {
       <EditServerNameDialog {...editNameDialog.dialogProps(fetchAll)} />
       <SetCommunityDialog {...setCommunityDialog.dialogProps(fetchAll)} communities={communities} />
       <EditMetadataDialog {...metadataDialog.dialogProps(fetchAll)} />
+      <MoveAddressDialog {...addressDialog.dialogProps(fetchAll)} />
     </div>
   );
 }

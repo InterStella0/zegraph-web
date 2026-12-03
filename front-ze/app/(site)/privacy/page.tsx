@@ -15,7 +15,8 @@ const LEGAL_BASES = [
   ["Steam login authentication", "Legitimate interest / Contract"],
   ["Analytics (PostHog)", "Legitimate interest"],
   ["Displaying your stats", "Contract / Legitimate interest"],
-  ["Advertising", "Legitimate interest"],
+  ["Personalised advertising (EU/EEA, UK, Switzerland)", "Consent"],
+  ["Non-personalised advertising", "Legitimate interest"],
 ];
 
 function Section({ title, className = "space-y-4", children }: { title: string, className?: string, children: ReactNode }) {
@@ -65,7 +66,7 @@ export default async function PrivacyPage() {
         <div className="mb-12">
           <h1 className="text-4xl font-bold mb-4">Privacy Policy for ZEGraph</h1>
           <p className="text-sm text-muted-foreground">
-            Last updated: 18 February 2026
+            Last updated: 23 November 2026
             <br />
             Effective date: 18 February 2026
           </p>
@@ -140,6 +141,7 @@ export default async function PrivacyPage() {
                 ["Session cookies", "to maintain your login session"],
                 ["Local storage", "for user preferences (e.g., theme)"],
                 ["Analytics cookies", "placed by PostHog for usage tracking"],
+                ["Advertising cookies", "placed by Google and other ad vendors to serve and measure ads (see Section 6)"],
               ])} />
               <P className="mt-2">We do not use Facebook Pixel or other social media tracking pixels.</P>
             </Subsection>
@@ -158,15 +160,32 @@ export default async function PrivacyPage() {
           <P className="mt-4">We do NOT:</P>
           <List items={[
             "Send newsletters, promotional emails, or any email communications",
-            "Use your data for targeted or behavioural advertising profiling",
+            "Use our own data about you (such as your stats or account) for targeted or behavioural advertising profiling",
             "Sell your personal data to third parties",
           ]} />
         </Section>
 
         <Section title="6. Advertising">
-          <P>
-            We display advertisements on the Service. Ad networks may place their own cookies or tracking technologies to serve and measure ads. These ad networks operate under their own privacy policies. The data we collect is not used to profile you for advertising purposes; however, ad networks may independently collect data subject to their own policies.
-          </P>
+            <P>
+                We display advertisements on the Service through Google AdSense. Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites.
+            </P>
+            <P>
+                Google&apos;s use of advertising cookies enables it and its partners to serve ads to you based on your visits to this site and/or other sites on the Internet. You can learn how Google uses this information at{" "}
+                <PolicyLink href="https://policies.google.com/technologies/partner-sites" />.
+            </P>
+            <P>
+                You may opt out of personalised advertising in Google&apos;s{" "}
+                <a href="https://adssettings.google.com" className="text-primary hover:underline">Ads Settings</a>.
+                You can also opt out of other third-party vendors&apos; cookies for personalised advertising at{" "}
+                <PolicyLink href="https://www.aboutads.info/choices" /> (or{" "}
+                <PolicyLink href="https://www.youronlinechoices.eu" /> in Europe).
+            </P>
+            <P>
+                Visitors from the European Union/EEA, the United Kingdom and Switzerland are asked for consent before personalised ads are shown, through a consent message provided by Google. You can change your choice at any time from that message. If you decline, you may still see non-personalised ads, which use cookies only for purposes such as frequency capping, fraud prevention and measurement.
+            </P>
+            <P>
+                Ad vendors operate under their own privacy policies. We do not pass your account details to them.
+            </P>
         </Section>
 
         <Section title="7. Sharing of Information">

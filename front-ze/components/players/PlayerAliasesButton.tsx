@@ -1,4 +1,5 @@
 'use client'
+import {censorText} from "utils/censor";
 import { useState } from "react";
 import { Button } from "components/ui/button";
 import { ChevronUp, ChevronDown } from "lucide-react";
@@ -24,7 +25,7 @@ export default function PlayerAliasesButton({ aliases }) {
                         {aliases.map((alias, i) => (
                             <div key={i} className="px-4 py-2">
                                 <div className="text-sm font-semibold">
-                                    {alias.name}
+                                    {censorText(alias.name)}
                                 </div>
                                 <div className="text-xs text-muted-foreground">
                                     {dayjs(alias.created_at).format("lll")}

@@ -28,10 +28,11 @@ import PlayerClaimButton from "./PlayerClaimButton";
 import AssociatePlayerDialog from "./AssociatePlayerDialog";
 import {SteamProfile} from "types/steam";
 import ViewCount, {VIEWS_ABOVE} from "../ui/ViewCount";
+import {censorText} from "utils/censor";
 
 function AliasesDropdown({ aliases }) {
     const t = useTranslations('players.card');
-    const primaryAlias = aliases[0]?.name || '';
+    const primaryAlias = censorText(aliases[0]?.name) || '';
     const remainingCount = aliases.length - 1;
 
     return (
@@ -110,7 +111,7 @@ function PlayerCardDetailDisplay({ server, player, user, viewsPromise }: {
                 <div className="flex w-16 flex-col gap-3 sm:row-span-2 sm:w-[120px]">
                     <PlayerAvatar
                         uuid={player.id}
-                        name={player.name}
+                        name={censorText(player.name)}
                         width={120}
                         height={120}
                         className="size-16! rounded-md sm:size-[120px]!"
@@ -122,7 +123,7 @@ function PlayerCardDetailDisplay({ server, player, user, viewsPromise }: {
                     <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <h1 className="min-w-0 truncate text-xl font-semibold sm:text-2xl">
-                                {player.name}
+                                {censorText(player.name)}
                             </h1>
                             {player.is_bot && <BotBadge className="ml-0"/>}
                             {steamId && (
