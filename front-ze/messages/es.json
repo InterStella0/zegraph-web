@@ -570,7 +570,9 @@
         "expandHint": "Despliega una comunidad para ver sus servidores",
         "community": "Comunidad",
         "playtime": "Tiempo de juego",
-        "rank": "Rango"
+        "rank": "Rango",
+        "hideEverywhere": "Ocultarme en todas partes",
+        "hideEverywhereHint": "Te anonimiza y oculta tu ubicación en todas las comunidades, incluidas las que se añadan más adelante. Mientras esté activo, los interruptores de cada comunidad no lo anulan."
       },
       "connectionCard": {
         "linkedNames": "NOMBRES VINCULADOS · {count}",

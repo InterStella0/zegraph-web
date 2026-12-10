@@ -57,6 +57,15 @@ pub struct UserAnonymization {
     pub hide_location: bool,
 }
 
+/// A user's anonymization preference for every community at once. It is OR'd with each
+/// per-community setting, so turning it on hides the user everywhere regardless of those.
+#[derive(Object)]
+pub struct GlobalAnonymization {
+    pub user_id: String,
+    pub anonymized: bool,
+    pub hide_location: bool,
+}
+
 /// Response to starting a chunked upload: how to split and where to send the file.
 #[derive(Object, Serialize, Deserialize)]
 pub struct InitiateUploadResponse {

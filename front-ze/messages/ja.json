@@ -570,7 +570,9 @@
         "expandHint": "コミュニティを展開するとサーバーが表示されます",
         "community": "コミュニティ",
         "playtime": "プレイ時間",
-        "rank": "順位"
+        "rank": "順位",
+        "hideEverywhere": "すべての場所で非表示",
+        "hideEverywhereHint": "今後追加されるものも含め、すべてのコミュニティで匿名化し、位置情報を非表示にします。オンの間はコミュニティごとのスイッチで解除できません。"
       },
       "connectionCard": {
         "linkedNames": "リンクされた名前 · {count}",

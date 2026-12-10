@@ -471,7 +471,7 @@ async fn country_players(app: &AppData, server_id: &str, user_id: Option<i64>, r
     let total_player_count = player.total_player_count.unwrap_or_default();
     let anonymizer = BriefAnonymizer::new(app, server_id, user_id).await;
     let mut players_out: Vec<CountryPlayer> = rows.iter_into();
-    anonymizer.apply(&mut players_out);
+    anonymizer.apply(app, &mut players_out).await;
     response!(ok CountryPlayers{
         geojson: country_geometry.geometry.unwrap_or(String::from("{}")),
         count: total_player_count,

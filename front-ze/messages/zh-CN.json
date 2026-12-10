@@ -570,7 +570,9 @@
         "expandHint": "展开社区以查看其服务器",
         "community": "社区",
         "playtime": "游戏时长",
-        "rank": "排名"
+        "rank": "排名",
+        "hideEverywhere": "在所有地方隐藏我",
+        "hideEverywhereHint": "在所有社区（包括以后新增的社区）中匿名并隐藏你的位置。开启期间，各社区的开关无法撤销此设置。"
       },
       "connectionCard": {
         "linkedNames": "关联名称 · {count}",

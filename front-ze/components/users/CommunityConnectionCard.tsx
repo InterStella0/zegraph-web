@@ -33,6 +33,8 @@ interface CommunityConnectionCardProps {
     settings: UserAnonymization | null;
     onToggleAnonymize: (communityId: string, type: AnonymizeType, value: boolean, settings: UserAnonymization | null) => void;
     showAnonymizeToggle?: boolean;
+    /** The user is hidden everywhere, so this community's switches are on and locked. */
+    globalHidden?: boolean;
     scaleMax: number;
     defaultOpen?: boolean;
     index?: number;
@@ -128,6 +130,7 @@ export default function CommunityConnectionCard({
     settings,
     onToggleAnonymize,
     showAnonymizeToggle = false,
+    globalHidden = false,
     scaleMax,
     defaultOpen = false,
     index = 0,
@@ -262,7 +265,8 @@ export default function CommunityConnectionCard({
                                     <div key={type} className="flex items-center gap-2">
                                         <Switch
                                             id={`${idPrefix}-${community.id}`}
-                                            checked={checked ?? false}
+                                            checked={globalHidden || (checked ?? false)}
+                                            disabled={globalHidden}
                                             onCheckedChange={value => onToggleAnonymize(community.id, type, value, settings)}
                                         />
                                         <Label htmlFor={`${idPrefix}-${community.id}`} className="text-sm text-muted-foreground cursor-pointer">

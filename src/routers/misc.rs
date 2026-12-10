@@ -206,36 +206,60 @@ impl LiveEventHub {
     }
 }
 
+/// The player an event is about, and the server when the event names one.
+fn event_player(event: &NewRowEvent) -> Option<(Option<String>, String)> {
+    match event.channel.as_str() {
+        "player_activity" => serde_json::from_str::<PlayerActivityPayload>(&event.payload)
+            .ok()
+            .map(|activity| (Some(activity.server_id), activity.player_id)),
+        "infraction_new" | "infraction_update" => {
+            let row = serde_json::from_str::<serde_json::Value>(&event.payload).ok()?;
+            let payload = row.get("payload")?;
+            let player_id = payload.pointer("/player/gs_id")
+                .or_else(|| payload.get("steam64_id"))
+                .and_then(|id| match id {
+                    serde_json::Value::String(id) => Some(id.clone()),
+                    serde_json::Value::Number(id) => Some(id.to_string()),
+                    _ => None,
+                })?;
+            let server_id = payload.get("server_id").and_then(|id| id.as_str()).map(str::to_string);
+            Some((server_id, player_id))
+        }
+        _ => None,
+    }
+}
+
+/// Without a server, the player is hidden if they are anonymized in any community.
+async fn event_player_hidden(app: &AppData, server_id: Option<&str>, player_id: &str) -> bool {
+    match server_id {
+        Some(server_id) => is_player_activity_anonymized(app, server_id, player_id).await,
+        None => !anonymized_player_ids(app, None, &[player_id.to_string()]).await.is_empty(),
+    }
+}
+
 pub(crate) async fn should_forward_live_event(app: &AppData, event: &NewRowEvent) -> bool {
-    if event.channel != "player_activity" {
-        return true;
+    if event.channel == "player_activity" {
+        let Ok(activity) = serde_json::from_str::<PlayerActivityPayload>(&event.payload) else {
+            return false;
+        };
+        if activity.event_name.as_deref().is_some_and(|name| HIDDEN_PLAYER_EVENTS.contains(&name)) {
+            return false;
+        }
     }
-    let Ok(activity) = serde_json::from_str::<PlayerActivityPayload>(&event.payload) else {
-        return true;
-    };
-    if activity.event_name.as_deref().is_some_and(|name| HIDDEN_PLAYER_EVENTS.contains(&name)) {
-        return false;
+    match event_player(event) {
+        Some((server_id, player_id)) => !event_player_hidden(app, server_id.as_deref(), &player_id).await,
+        None => !matches!(event.channel.as_str(), "player_activity" | "infraction_new" | "infraction_update"),
     }
-    !is_player_activity_anonymized(app, &activity.server_id, &activity.player_id).await
 }
 
 /// History was filtered when it was recorded, so anonymization is checked again on every read:
 /// a player who turns it on disappears from history immediately instead of when their events
 /// roll off.
 async fn drop_anonymized_history(app: &AppData, events: Vec<NewRowEvent>) -> Vec<NewRowEvent> {
-    let player_of = |event: &NewRowEvent| {
-        if event.channel != "player_activity" {
-            return None;
-        }
-        serde_json::from_str::<PlayerActivityPayload>(&event.payload)
-            .ok()
-            .map(|activity| (activity.server_id, activity.player_id))
-    };
-
-    let players: HashSet<(String, String)> = events.iter().filter_map(player_of).collect();
-    let anonymized: HashSet<(String, String)> = futures::stream::iter(players)
+    let players: HashSet<(Option<String>, String)> = events.iter().filter_map(event_player).collect();
+    let hidden: HashSet<(Option<String>, String)> = futures::stream::iter(players)
         .map(|(server_id, player_id)| async move {
-            is_player_activity_anonymized(app, &server_id, &player_id).await
+            event_player_hidden(app, server_id.as_deref(), &player_id).await
                 .then_some((server_id, player_id))
         })
         .buffer_unordered(16)
@@ -244,7 +268,7 @@ async fn drop_anonymized_history(app: &AppData, events: Vec<NewRowEvent>) -> Vec
         .await;
 
     events.into_iter()
-        .filter(|event| player_of(event).is_none_or(|player| !anonymized.contains(&player)))
+        .filter(|event| event_player(event).is_none_or(|player| !hidden.contains(&player)))
         .collect()
 }
 
@@ -786,10 +810,8 @@ impl MiscApi {
                        ROW_NUMBER() OVER (PARTITION BY pss.server_id ORDER BY MAX(started_at) DESC) AS rn
                 FROM player_server_session pss
                 JOIN server s ON s.server_id=pss.server_id
-                LEFT JOIN server_player_names spn
-                    ON spn.server_id = pss.server_id AND spn.player_id = pss.player_id
                 WHERE started_at >= CURRENT_TIMESTAMP - INTERVAL '1 days'
-                  AND COALESCE(spn.is_anonymous, FALSE) = FALSE
+                  AND NOT website.is_player_anonymized(pss.player_id, s.community_id)
                 GROUP BY pss.server_id, s.readable_link, pss.player_id
             ) ranked
             WHERE rn <= 20",
@@ -1185,20 +1207,23 @@ mod live_event_tests {
     }
 
     #[tokio::test]
-    async fn only_player_activity_is_filtered_and_it_fails_open() {
+    async fn player_events_fail_closed() {
         let app = crate::workers::test_support::fake_app_data();
 
         assert!(should_forward_live_event(&app, &event("map_changed")).await);
         assert!(should_forward_live_event(&app, &event("heartbeat")).await);
-        assert!(
-            should_forward_live_event(
-                &app,
-                &NewRowEvent {
-                    channel: "player_activity".to_string(),
-                    payload: "not json".to_string(),
-                },
-            ).await
-        );
+        let unreadable = NewRowEvent { channel: "player_activity".to_string(), payload: "not json".to_string() };
+        assert!(!should_forward_live_event(&app, &unreadable).await, "an unreadable player event names nobody safely");
+        let join = NewRowEvent {
+            channel: "player_activity".to_string(),
+            payload: r#"{"player_id":"1","server_id":"1","event_name":"join"}"#.to_string(),
+        };
+        assert!(!should_forward_live_event(&app, &join).await, "no answer on anonymization means hidden");
+        let infraction = NewRowEvent {
+            channel: "infraction_new".to_string(),
+            payload: r#"{"payload":{"steam64_id":"76561198000000000"}}"#.to_string(),
+        };
+        assert!(!should_forward_live_event(&app, &infraction).await, "infractions name a player too");
     }
 
     #[tokio::test]
@@ -1214,23 +1239,25 @@ mod live_event_tests {
     }
 
     #[tokio::test]
-    async fn history_rechecks_only_player_activity_and_fails_open() {
+    async fn history_drops_player_events_it_cannot_clear() {
         let app = crate::workers::test_support::fake_app_data();
         let history = vec![
             event("map_changed"),
-            event("infraction_new"),
-            NewRowEvent { channel: "player_activity".to_string(), payload: "not json".to_string() },
+            NewRowEvent {
+                channel: "infraction_new".to_string(),
+                payload: r#"{"payload":{"player":{"gs_id":"76561198000000000"}}}"#.to_string(),
+            },
             NewRowEvent {
                 channel: "player_activity".to_string(),
                 payload: r#"{"player_id":"1","server_id":"unknown","event_name":"join"}"#.to_string(),
             },
         ];
 
-        let kept = drop_anonymized_history(&app, history.clone()).await;
+        let kept = drop_anonymized_history(&app, history).await;
         assert_eq!(
-            kept.iter().map(|e| &e.payload).collect::<Vec<_>>(),
-            history.iter().map(|e| &e.payload).collect::<Vec<_>>(),
-            "nothing here is anonymized, so order and contents are untouched",
+            kept.iter().map(|e| e.channel.as_str()).collect::<Vec<_>>(),
+            vec!["map_changed"],
+            "only events about no player survive when anonymization cannot be checked",
         );
     }
 

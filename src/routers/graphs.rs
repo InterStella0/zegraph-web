@@ -249,7 +249,7 @@ impl GraphApi {
             FROM player_server_session p
             JOIN player target ON target.player_id = p.player_id
             CROSS JOIN server_community sc
-            LEFT JOIN website.user_anonymization ua
+            LEFT JOIN website.effective_user_anonymization ua
                    ON ua.user_id::TEXT = COALESCE(target.associated_player_id, target.player_id)
                   AND ua.community_id = sc.community_id
             WHERE server_id=$1 AND p.player_id=$2
@@ -631,7 +631,7 @@ impl GraphApi {
 		}
 
 		let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-		anonymizer.apply(&mut briefs);
+		anonymizer.apply(data.0, &mut briefs).await;
 
 		let value = BriefPlayers {
 			total_players: total_player_count,
@@ -751,7 +751,7 @@ impl GraphApi {
 		let mut players: Vec<PlayerBrief> = rows.iter_into();
 		update_online_brief(&pool, &data.cache, &server.server_id, &mut players).await;
 		let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-		anonymizer.apply(&mut players);
+		anonymizer.apply(data.0, &mut players).await;
 		let value = BriefPlayers {
 			total_players: total_player_count,
 			players

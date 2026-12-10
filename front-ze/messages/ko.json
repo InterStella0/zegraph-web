@@ -570,7 +570,9 @@
         "expandHint": "커뮤니티를 펼치면 서버를 볼 수 있습니다",
         "community": "커뮤니티",
         "playtime": "플레이 시간",
-        "rank": "순위"
+        "rank": "순위",
+        "hideEverywhere": "모든 곳에서 숨기기",
+        "hideEverywhereHint": "나중에 추가되는 커뮤니티를 포함해 모든 커뮤니티에서 익명으로 표시하고 위치를 숨깁니다. 켜져 있는 동안에는 커뮤니티별 스위치로 해제할 수 없습니다."
       },
       "connectionCard": {
         "linkedNames": "연결된 이름 · {count}",

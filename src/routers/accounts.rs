@@ -43,6 +43,14 @@ pub struct AnonymizationRequest {
     pub hide_location: Option<bool>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Object, Clone)]
+pub struct GlobalAnonymizationRequest {
+    /// Hide the profile in every community, including ones added later. Omit to keep as is.
+    pub anonymize: Option<bool>,
+    /// Hide location in every community. Omit to keep as is.
+    pub hide_location: Option<bool>,
+}
+
 fn announcement_media_limit(kind: MediaKind) -> u64 {
     match kind {
         MediaKind::Image => 15 * 1024 * 1024,
@@ -272,15 +280,18 @@ async fn fetch_player_claim(
 async fn hidden_community_ids(
     app: &AppData,
     player_id: &str,
-    settings: &[DbUserAnonymization],
     viewer_id: Option<i64>,
 ) -> Result<HashSet<Uuid>, sqlx::Error> {
+    let anonymized = sqlx::query_scalar!(
+        r#"SELECT ua.community_id AS "community_id!"
+           FROM player p
+           JOIN website.effective_user_anonymization ua
+             ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+           WHERE p.player_id = $1 AND ua.anonymized"#,
+        player_id
+    ).fetch_all(&*app.pool).await?;
     let mut hidden = HashSet::new();
-    for community_id in settings
-        .iter()
-        .filter(|setting| setting.anonymized)
-        .filter_map(|setting| setting.community_id)
-    {
+    for community_id in anonymized {
         if !can_view_player_in_community(app, player_id, community_id, viewer_id).await? {
             hidden.insert(community_id);
         }
@@ -325,22 +336,11 @@ async fn resolve_profile_scope<T: ParseFromJSON + ToJSON + Send + Sync>(
     let canonical_id = resolve_canonical_player_id(pool, &steam_id)
         .await
         .unwrap_or(steam_id);
-    let canonical_user_id = canonical_id.parse::<i64>().unwrap_or(target_user_id);
     let requester_id = requester.as_ref().map(|token| token.id);
-
-    let anonymization_settings = sqlx::query_as!(
-        DbUserAnonymization,
-        "SELECT user_id, community_id, anonymized, hide_location FROM website.user_anonymization WHERE user_id = $1",
-        canonical_user_id
-    ).fetch_all(pool).await.map_err(|e| {
-        tracing::error!("Failed to read anonymization of {canonical_id}: {e}");
-        response!(internal_server_error)
-    })?;
 
     let excluded_community_ids = hidden_community_ids(
         app,
         &canonical_id,
-        &anonymization_settings,
         requester_id,
     ).await.map_err(|e| {
         tracing::error!("Failed to resolve hidden communities of {canonical_id}: {e}");
@@ -563,49 +563,6 @@ pub struct AssociatePlayerDto {
     pub associated_player_id: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-enum UserRole {
-    Superuser,
-    CommunityAdmin(Uuid),
-    Regular,
-}
-
-
-async fn get_user_role(data: &AppData, user_id: i64) -> Result<UserRole, ErrorCode> {
-    let is_superuser = sqlx::query_scalar!(
-        "SELECT website.is_superuser($1) ",
-        user_id
-    )
-    .fetch_optional(&*data.pool)
-    .await
-    .map_err(|_| ErrorCode::InternalServerError)?;
-
-    if is_superuser == Some(Some(true)) {
-        return Ok(UserRole::Superuser);
-    }
-
-    struct AdminCommunity {
-        community_id: Option<Uuid>,
-    }
-    let admin_communities = sqlx::query_as!(
-        AdminCommunity,
-        "SELECT community_id FROM website.user_roles
-         WHERE user_id = $1 AND role = 'community_admin'",
-        user_id
-    )
-    .fetch_all(&*data.pool)
-    .await
-    .map_err(|_| ErrorCode::InternalServerError)?;
-
-    if let Some(admin_comm) = admin_communities.first() {
-        if let Some(community_id) = admin_comm.community_id{
-            return Ok(UserRole::CommunityAdmin(community_id));
-        }
-    }
-
-    Ok(UserRole::Regular)
-}
-
 async fn owned_push_subscription<T: ParseFromJSON + ToJSON + Send + Sync>(
     data: &AppData, user_id: i64, subscription_id: &str, server_id: Option<&String>,
 ) -> Result<Uuid, Response<T>> {
@@ -647,16 +604,70 @@ async fn check_permission(
     if requester_id == target_user_id {
         return Ok(true);
     }
+    sqlx::query_scalar!(
+        "SELECT COALESCE(website.is_superuser($1), FALSE) OR COALESCE(website.is_community_admin($1, $2), FALSE) AS \"allowed!\"",
+        requester_id,
+        community_id,
+    )
+    .fetch_one(&*data.pool)
+    .await
+    .map_err(|_| ErrorCode::InternalServerError)
+}
 
-    let role = get_user_role(data, requester_id).await?;
+/// The steam user a signed-in user's privacy settings are stored under: the canonical account of
+/// a linked alias when that account has signed in, otherwise the token's own id.
+async fn privacy_owner_id(pool: &sqlx::Pool<sqlx::Postgres>, token_id: i64) -> i64 {
+    let Some(canonical) = resolve_canonical_player_id(pool, &token_id.to_string())
+        .await
+        .and_then(|id| id.parse::<i64>().ok())
+        .filter(|id| *id != token_id)
+    else {
+        return token_id;
+    };
+    let exists = sqlx::query_scalar!(
+        "SELECT EXISTS(SELECT 1 FROM website.steam_user WHERE user_id = $1) AS \"exists!\"",
+        canonical
+    ).fetch_one(pool).await.unwrap_or(false);
+    if exists { canonical } else { token_id }
+}
 
-    match role {
-        UserRole::Superuser => Ok(true),
-        UserRole::CommunityAdmin(admin_community) => {
-            Ok(admin_community == community_id)
-        }
-        UserRole::Regular => Ok(false),
-    }
+async fn read_global_anonymization(
+    pool: &sqlx::Pool<sqlx::Postgres>,
+    user_id: i64,
+) -> Result<GlobalAnonymization, sqlx::Error> {
+    let row = sqlx::query!(
+        "SELECT anonymized, hide_location FROM website.user_global_anonymization WHERE user_id = $1",
+        user_id
+    ).fetch_optional(pool).await?;
+    Ok(GlobalAnonymization {
+        user_id: user_id.to_string(),
+        anonymized: row.as_ref().is_some_and(|r| r.anonymized),
+        hide_location: row.as_ref().is_some_and(|r| r.hide_location),
+    })
+}
+
+async fn write_global_anonymization(
+    pool: &sqlx::Pool<sqlx::Postgres>,
+    user_id: i64,
+    request: &GlobalAnonymizationRequest,
+) -> Result<GlobalAnonymization, sqlx::Error> {
+    let row = sqlx::query!(
+        "INSERT INTO website.user_global_anonymization (user_id, anonymized, hide_location)
+         VALUES ($1, COALESCE($2, FALSE), COALESCE($3, FALSE))
+         ON CONFLICT (user_id) DO UPDATE SET
+             anonymized = COALESCE($2, website.user_global_anonymization.anonymized),
+             hide_location = COALESCE($3, website.user_global_anonymization.hide_location),
+             updated_at = CURRENT_TIMESTAMP
+         RETURNING anonymized, hide_location",
+        user_id,
+        request.anonymize,
+        request.hide_location,
+    ).fetch_one(pool).await?;
+    Ok(GlobalAnonymization {
+        user_id: user_id.to_string(),
+        anonymized: row.anonymized,
+        hide_location: row.hide_location,
+    })
 }
 
 async fn fetch_steam_info(steam_id: &i64) -> Result<SteamProfile, ErrorCode> {
@@ -1135,12 +1146,13 @@ impl AccountsApi {
         let anonymized_community_ids = or_ise!(hidden_community_ids(
             app,
             &canonical_id,
-            &anonymization_settings,
             requester_id,
         ).await);
 
         let all_community_ids: HashSet<Uuid> = servers_played.iter().map(|e| e.community_id).collect();
         let has_visible_community = all_community_ids.iter().any(|c| !anonymized_community_ids.contains(c));
+        let partly_hidden = !anonymized_community_ids.is_empty();
+        let fully_hidden = partly_hidden && !has_visible_community;
 
         let current_name = get_player(pool, &app.cache, &canonical_id).await.map(|p| p.player_name);
 
@@ -1221,8 +1233,8 @@ impl AccountsApi {
         let community_count = communities.len() as i64;
         let server_count = communities.iter().map(|c| c.servers.len() as i64).sum();
 
-        let best_rank = get_global_best_rank(pool, &app.cache, &canonical_id).await;
-        let best_map_rank = sqlx::query_as!(
+        let best_rank = if partly_hidden { None } else { get_global_best_rank(pool, &app.cache, &canonical_id).await };
+        let best_map_rank = if partly_hidden { None } else { sqlx::query_as!(
             PlayerMapRank,
             "SELECT map AS \"map!\", map_rank AS \"rank!\", total_players AS \"total_players!\"
              FROM website.player_global_map_rank
@@ -1234,21 +1246,36 @@ impl AccountsApi {
         ).fetch_optional(pool).await.unwrap_or_else(|e| {
             tracing::error!("Failed to read the best map rank of {canonical_id}: {e}");
             None
-        });
+        }) };
 
-        let global = app.player_worker
-            .get_global_playtime(&canonical_id)
-            .await
-            .unwrap_or_default();
+        let global = if partly_hidden {
+            GlobalPlaytimeSummary::default()
+        } else {
+            app.player_worker
+                .get_global_playtime(&canonical_id)
+                .await
+                .unwrap_or_default()
+        };
 
         // The country is one value across every community, so hiding the location in any of them hides it.
-        let hides_location = anonymization_settings.iter().any(|s| s.hide_location || s.anonymized);
+        let hides_location = or_ise!(sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                SELECT 1 FROM website.effective_user_anonymization ua
+                WHERE ua.user_id = $1 AND (ua.hide_location OR ua.anonymized)
+            ) AS "hidden!""#,
+            canonical_user_id
+        ).fetch_one(pool).await);
         let can_manage_anonymization = match requester_id {
             Some(id) => is_owner || check_superuser(app, id).await,
             None => false,
         };
         let anonymization = if can_manage_anonymization {
             Some(anonymization_settings.iter_into())
+        } else {
+            None
+        };
+        let global_anonymization = if can_manage_anonymization {
+            Some(or_ise!(read_global_anonymization(pool, canonical_user_id).await))
         } else {
             None
         };
@@ -1265,13 +1292,14 @@ impl AccountsApi {
             None
         };
 
-        let profile_name = if is_owner || all_community_ids.is_empty() || has_visible_community {
-            persona_name.or(current_name)
-        } else {
+        let profile_name = if fully_hidden {
             Some("Anonymous".to_string())
+        } else {
+            persona_name.or(current_name)
         };
 
         let steam_items = match steam_items_lookup {
+            Some(_) if fully_hidden => None,
             Some(lookup) => match tokio::time::timeout_at(steam_items_deadline, lookup).await {
                 Ok(Ok(Ok(items))) => Some(items),
                 _ => None,
@@ -1298,6 +1326,7 @@ impl AccountsApi {
             is_owner,
             can_manage_anonymization,
             anonymization,
+            global_anonymization,
             steam_items,
         })
     }
@@ -1310,17 +1339,15 @@ impl AccountsApi {
         OptionalTokenBearer(requester): OptionalTokenBearer,
         Path(player_id): Path<String>,
     ) -> Response<GlobalPlaytimeSummary> {
-        let pool = &*app.pool;
-        let target_user_id = match resolve_user_id(&player_id, &requester) {
-            Ok(id) => id,
+        let scope = match resolve_profile_scope(app, &player_id, &requester).await {
+            Ok(scope) => scope,
             Err(e) => return e,
         };
-
-        let Some(canonical_id) = resolve_canonical_player_id(pool, &target_user_id.to_string()).await else {
+        if !scope.excluded_community_ids.is_empty() {
             return response!(ok GlobalPlaytimeSummary::default());
-        };
+        }
 
-        let result = app.player_worker.get_global_playtime(&canonical_id).await;
+        let result = app.player_worker.get_global_playtime(&scope.canonical_id).await;
         handle_worker_result(result, "Player not found")
     }
 
@@ -1564,7 +1591,13 @@ impl AccountsApi {
             &scope.excluded_community_ids
         ).fetch_all(pool).await;
 
-        let result = or_ise!(result, e => "Failed to read global maps of {}: {e}", scope.canonical_id);
+        let mut result = or_ise!(result, e => "Failed to read global maps of {}: {e}", scope.canonical_id);
+        if !scope.excluded_community_ids.is_empty() {
+            for row in &mut result {
+                row.rank = None;
+                row.total_players = None;
+            }
+        }
 
         let mut maps: Vec<GlobalPlayerMap> = vec![];
         for row in result {
@@ -1761,7 +1794,7 @@ impl AccountsApi {
         TokenBearer(user_token): TokenBearer,
         Json(request): Json<AnonymizationRequest>,
     ) -> Response<UserAnonymization> {
-        let user_id = user_token.id;
+        let user_id = privacy_owner_id(&data.pool, user_token.id).await;
         let Ok(uuid) = Uuid::parse_str(&request.community_id) else {
             return response!(err "Invalid community ID", ErrorCode::BadRequest);
         };
@@ -1791,7 +1824,7 @@ impl AccountsApi {
         Data(data): Data<&AppData>,
         TokenBearer(user_token): TokenBearer,
     ) -> Response<Vec<UserAnonymization>> {
-        let user_id = user_token.id;
+        let user_id = privacy_owner_id(&data.pool, user_token.id).await;
 
         let settings = or_ise!(sqlx::query_as!(
             DbUserAnonymization,
@@ -1803,6 +1836,109 @@ impl AccountsApi {
         .await, e => "Failed to fetch anonymization settings: {}", e);
 
         response!(ok settings.iter_into())
+    }
+
+    /// The signed-in user's global anonymization: hidden in every community when on.
+    #[oai(path="/accounts/me/anonymize/global", method="get")]
+    async fn get_user_global_anonymization(
+        &self,
+        Data(data): Data<&AppData>,
+        TokenBearer(user_token): TokenBearer,
+    ) -> Response<GlobalAnonymization> {
+        let user_id = privacy_owner_id(&data.pool, user_token.id).await;
+        let setting = or_ise!(read_global_anonymization(&data.pool, user_id).await,
+            e => "Failed to fetch global anonymization: {}", e);
+        response!(ok setting)
+    }
+
+    /// Hide (or unhide) the signed-in user in every community at once, including communities
+    /// added later. Per-community settings still apply on top when this is off.
+    #[oai(path="/accounts/me/anonymize/global", method="post")]
+    async fn set_user_global_anonymization(
+        &self,
+        Data(data): Data<&AppData>,
+        TokenBearer(user_token): TokenBearer,
+        Json(request): Json<GlobalAnonymizationRequest>,
+    ) -> Response<GlobalAnonymization> {
+        let user_id = privacy_owner_id(&data.pool, user_token.id).await;
+        let setting = or_ise!(write_global_anonymization(&data.pool, user_id, &request).await,
+            e => "Failed to set global anonymization: {}", e);
+        response!(ok setting)
+    }
+
+    /// Another user's global anonymization. Requires being that user or a superuser.
+    #[oai(path="/accounts/:user_id/anonymize/global", method="get")]
+    async fn get_other_user_global_anonymization(
+        &self,
+        Data(data): Data<&AppData>,
+        TokenBearer(requester_token): TokenBearer,
+        Path(user_id): Path<i64>,
+    ) -> Response<GlobalAnonymization> {
+        let user_id = resolve_canonical_player_id(&data.pool, &user_id.to_string())
+            .await
+            .and_then(|id| id.parse::<i64>().ok())
+            .unwrap_or(user_id);
+        let is_owner = privacy_owner_id(&data.pool, requester_token.id).await == user_id;
+        require!(is_owner || check_superuser(data, requester_token.id).await,
+            "Insufficient permissions", ErrorCode::Forbidden);
+        let setting = or_ise!(read_global_anonymization(&data.pool, user_id).await,
+            e => "Failed to fetch global anonymization: {}", e);
+        response!(ok setting)
+    }
+
+    /// Set another user's global anonymization. Requires being that user or a superuser, since
+    /// it spans every community.
+    #[oai(path="/accounts/:user_id/anonymize/global", method="post")]
+    async fn set_other_user_global_anonymization(
+        &self,
+        Data(data): Data<&AppData>,
+        TokenBearer(requester_token): TokenBearer,
+        Path(user_id): Path<i64>,
+        Json(request): Json<GlobalAnonymizationRequest>,
+    ) -> Response<GlobalAnonymization> {
+        let requester_id = requester_token.id;
+        let user_id = resolve_canonical_player_id(&data.pool, &user_id.to_string())
+            .await
+            .and_then(|id| id.parse::<i64>().ok())
+            .unwrap_or(user_id);
+        let acting_for_other = privacy_owner_id(&data.pool, requester_id).await != user_id;
+        require!(!acting_for_other || check_superuser(data, requester_id).await,
+            "Insufficient permissions", ErrorCode::Forbidden);
+
+        let user_exists = or_ise!(sqlx::query_scalar!(
+            "SELECT EXISTS(SELECT 1 FROM website.steam_user WHERE user_id = $1)",
+            user_id
+        )
+        .fetch_one(&*data.pool)
+        .await);
+        if user_exists != Some(true) {
+            return response!(err "Target user not found", ErrorCode::NotFound);
+        }
+
+        let previous = or_ise!(read_global_anonymization(&data.pool, user_id).await);
+        let setting = or_ise!(write_global_anonymization(&data.pool, user_id, &request).await,
+            e => "Failed to set global anonymization: {}", e);
+        if acting_for_other {
+            let changes = serde_json::json!({
+                "target_user_id": user_id.to_string(),
+                "community_id": null,
+                "global": true,
+                "anonymized": { "old": previous.anonymized, "new": setting.anonymized },
+                "hide_location": { "old": previous.hide_location, "new": setting.hide_location },
+            });
+            if let Err(e) = insert_audit_log(
+                &*data.pool,
+                CATEGORY_USER_PRIVACY,
+                ACTION_UPDATE_ANONYMIZATION,
+                None,
+                None,
+                requester_id,
+                &changes,
+            ).await {
+                tracing::error!("Failed to audit global anonymization change for {user_id}: {e}");
+            }
+        }
+        response!(ok setting)
     }
 
     /// Set another user's anonymization preference for one community.
@@ -1827,7 +1963,9 @@ impl AccountsApi {
             .and_then(|id| id.parse::<i64>().ok())
             .unwrap_or(user_id);
 
-        let has_permission = or_ise!(check_permission(data, requester_id, user_id, uuid).await);
+        let requester_owner_id = privacy_owner_id(&data.pool, requester_id).await;
+        let has_permission = or_ise!(check_permission(data, requester_owner_id, user_id, uuid).await)
+            || or_ise!(check_permission(data, requester_id, user_id, uuid).await);
 
         require!(has_permission, "Insufficient permissions", ErrorCode::Forbidden);
 
@@ -1842,7 +1980,7 @@ impl AccountsApi {
             return response!(err "Target user not found", ErrorCode::NotFound);
         }
 
-        let acting_for_other = requester_id != user_id;
+        let acting_for_other = requester_owner_id != user_id;
         let previous = if acting_for_other {
             sqlx::query_as!(DbUserAnonymization,
                 "SELECT user_id, community_id, anonymized, hide_location
@@ -1897,26 +2035,43 @@ impl AccountsApi {
         response!(ok  setting.into())
     }
 
-    /// Another user's anonymization settings across every community.
-    ///
-    /// Only requires the caller to be signed in; there is no additional ownership or role check.
+    /// Another user's anonymization settings. The user themself and superusers see every
+    /// community; a community admin sees only the communities they administer; anyone else is
+    /// refused.
     #[oai(path="/accounts/:user_id/anonymize", method="get")]
     async fn get_other_user_anonymization(
         &self,
         Data(data): Data<&AppData>,
-        TokenBearer(_requester_token): TokenBearer,
+        TokenBearer(requester_token): TokenBearer,
         Path(user_id): Path<i64>,
     ) -> Response<Vec<UserAnonymization>> {
-        let target_user_id = user_id;
+        let target_user_id = resolve_canonical_player_id(&data.pool, &user_id.to_string())
+            .await
+            .and_then(|id| id.parse::<i64>().ok())
+            .unwrap_or(user_id);
+        let requester_id = requester_token.id;
+        let sees_all = privacy_owner_id(&data.pool, requester_id).await == target_user_id
+            || check_superuser(data, requester_id).await;
 
         let s = or_ise!(sqlx::query_as!(
             DbUserAnonymization,
-            "SELECT community_id, anonymized, hide_location, user_id FROM website.user_anonymization
-             WHERE user_id = $1",
-            target_user_id
+            "SELECT ua.community_id, ua.anonymized, ua.hide_location, ua.user_id
+             FROM website.user_anonymization ua
+             WHERE ua.user_id = $1
+               AND ($2 OR COALESCE(website.is_community_admin($3, ua.community_id), FALSE))",
+            target_user_id,
+            sees_all,
+            requester_id,
         )
         .fetch_all(&*data.pool)
         .await, e => "Failed to fetch anonymization settings: {}", e);
+        if !sees_all && s.is_empty() {
+            let admins_any = or_ise!(sqlx::query_scalar!(
+                "SELECT EXISTS(SELECT 1 FROM website.user_roles WHERE user_id = $1 AND role = 'community_admin') AS \"admins!\"",
+                requester_id
+            ).fetch_one(&*data.pool).await);
+            require!(admins_any, "Insufficient permissions", ErrorCode::Forbidden);
+        }
         response!(ok s.iter_into())
     }
 
@@ -3151,12 +3306,19 @@ impl AccountsApi {
         let claimable = !row.by_id
             && row.associated_player_id.is_none()
             && !is_steam_id(&player_id);
+        let associated_player_id = match row.associated_player_id {
+            Some(linked) => {
+                let anonymizer = BriefAnonymizer::new(data, &server_id, viewer_id).await;
+                anonymizer.can_see(data, &player_id).await.then_some(linked)
+            }
+            None => None,
+        };
 
         response!(ok PlayerClaimState {
             claimable,
             pending: row.pending,
             own_status: row.own_status,
-            associated_player_id: row.associated_player_id,
+            associated_player_id,
         })
     }
 

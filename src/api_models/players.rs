@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use poem_openapi::{Enum, Object, Union};
 use serde::{Deserialize, Serialize};
 use crate::api_models::maps::MapRank;
-use crate::api_models::misc::UserAnonymization;
+use crate::api_models::misc::{GlobalAnonymization, UserAnonymization};
 use crate::api_models::servers::BaseCommunity;
 
 /// A player's playtime and rank across every category, on one server.
@@ -837,6 +837,8 @@ pub struct ProfileResponse {
     pub can_manage_anonymization: bool,
     /// Only populated when `can_manage_anonymization` is true.
     pub anonymization: Option<Vec<UserAnonymization>>,
+    /// The "hidden everywhere" setting. Only populated when `can_manage_anonymization` is true.
+    pub global_anonymization: Option<GlobalAnonymization>,
     /// Cosmetics equipped on the user's Steam profile. Null for users this site has never recorded,
     /// and when Steam didn't answer in time; a later request picks up the cached result.
     pub steam_items: Option<SteamProfileItems>,

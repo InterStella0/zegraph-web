@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
@@ -10,7 +10,7 @@ use sqlx::Postgres;
 use crate::{or_ise, require, response, AppData, FastCache};
 use crate::api_models::common::*;
 use crate::api_models::misc::*;
-use crate::api_models::players::{GlobalBriefPlayers, GlobalPlayerBrief, PlayerCommunityPlaytime, PlayerDetailSession, PlayerDetailSessionCommunity, PlayerProfilePicture};
+use crate::api_models::players::{GlobalBriefPlayers, GlobalPlayerBrief, PlayerDetailSession, PlayerDetailSessionCommunity, PlayerProfilePicture};
 use crate::api_models::servers::*;
 use crate::core::utils::*;
 use crate::models::admins::DbFetchStatus;
@@ -184,8 +184,10 @@ async fn browse_global_players(
     global_player_page(pool, ids, total).await
 }
 
+/// Name search leaves out anyone anonymized in any community, so a hit (or the count) never
+/// confirms a hidden player exists; superusers and the player themself still find them.
 async fn search_global_players(
-    pool: &sqlx::Pool<Postgres>, pattern: &str, offset: i64,
+    pool: &sqlx::Pool<Postgres>, pattern: &str, offset: i64, viewer_id: Option<i64>,
 ) -> Result<DbGlobalPlayerPage, sqlx::Error> {
     let matches = sqlx::query!(r#"
         SELECT p.player_id, COUNT(*) OVER() AS "total!"
@@ -194,9 +196,14 @@ async fn search_global_players(
         WHERE p.associated_player_id IS NULL
           AND p.player_id ~ '^[0-9]+$'
           AND LOWER(p.player_name) LIKE $1
+          AND (
+              COALESCE(website.is_superuser($4), FALSE)
+              OR p.player_id = $4::TEXT
+              OR NOT website.is_player_anonymized_anywhere(p.player_id)
+          )
         ORDER BY COALESCE(gp.total_playtime, INTERVAL '0') DESC, p.player_id
         LIMIT $3 OFFSET $2
-    "#, pattern, offset, GLOBAL_PLAYERS_PAGE_SIZE).fetch_all(pool).await?;
+    "#, pattern, offset, GLOBAL_PLAYERS_PAGE_SIZE, viewer_id).fetch_all(pool).await?;
 
     let total = matches.first().map(|m| m.total).unwrap_or_default();
     let ids = matches.into_iter().map(|m| m.player_id).collect();
@@ -232,6 +239,7 @@ async fn global_player_page(
             WHERE (lp.player_id = p.player_id OR lp.associated_player_id = p.player_id)
               AND pss.ended_at IS NULL
               AND CURRENT_TIMESTAMP - pss.started_at < INTERVAL '24 hours'
+              AND NOT COALESCE(website.is_player_anonymized_on_server(pss.player_id, pss.server_id), TRUE)
         ) online ON true
         LEFT JOIN LATERAL (
             SELECT recent.last_played, s.community_id, sm.game
@@ -251,7 +259,8 @@ async fn global_player_page(
             ) recent
             JOIN server s ON s.server_id = recent.server_id
             LEFT JOIN server_metadata sm ON sm.server_id = s.server_id
-            WHERE lp.player_id = p.player_id OR lp.associated_player_id = p.player_id
+            WHERE (lp.player_id = p.player_id OR lp.associated_player_id = p.player_id)
+              AND NOT website.is_player_anonymized(lp.player_id, s.community_id)
             ORDER BY recent.last_played DESC
             LIMIT 1
         ) last ON true
@@ -273,7 +282,8 @@ async fn global_player_page(
             c.community_id,
             COALESCE(c.community_name, '') AS "community_name!",
             c.community_icon_url AS icon_url,
-            SUM(pp.total_playtime) AS total_playtime
+            SUM(pp.total_playtime) AS total_playtime,
+            COUNT(DISTINCT pp.server_id) AS "server_count!"
         FROM members m
         JOIN website.player_playtime pp ON pp.player_id = m.player_id
         JOIN server s ON s.server_id = pp.server_id
@@ -295,7 +305,7 @@ async fn anonymized_communities(
 
     let rows = sqlx::query!(r#"
         SELECT ua.user_id::TEXT AS "player_id!", ua.community_id AS "community_id!"
-        FROM website.user_anonymization ua
+        FROM website.effective_user_anonymization ua
         WHERE ua.user_id = ANY($1)
           AND ua.anonymized
     "#, &ids[..]).fetch_all(pool).await?;
@@ -398,7 +408,7 @@ impl ServerApi {
 
         let is_search = search.is_some();
         let DbGlobalPlayerPage { total_players, players, communities } = match search {
-            Some(pattern) => or_ise!(search_global_players(pool, &pattern, offset).await),
+            Some(pattern) => or_ise!(search_global_players(pool, &pattern, offset, user_token.as_ref().map(|t| t.id)).await),
             None => {
                 let caching_time = match page {
                     1..=3 => 2 * DAY,
@@ -410,7 +420,7 @@ impl ServerApi {
                     _ => 10 * 60,
                 };
                 let func = || browse_global_players(pool, &data.cache, offset);
-                or_ise!(cached_response(&format!("global-players-v3:{page}"), &data.cache, caching_time, func).await).result
+                or_ise!(cached_response(&format!("global-players-v4:{page}"), &data.cache, caching_time, func).await).result
             }
         };
         let estimated_total_players = if is_search {
@@ -421,29 +431,42 @@ impl ServerApi {
 
         let anonymized = or_ise!(anonymized_communities(pool, &players).await);
         let viewer_id = user_token.as_ref().map(|token| token.id);
-        let mut communities_by_player: HashMap<String, Vec<PlayerCommunityPlaytime>> = HashMap::new();
-        for community in communities {
-            let is_anonymized = anonymized.iter().any(|(player_id, community_id)|
-                *player_id == community.player_id && *community_id == community.community_id
-            );
-            if is_anonymized && !or_ise!(can_view_player_in_community(
-                data, &community.player_id, community.community_id, viewer_id,
-            ).await) {
-                continue;
+        let mut hidden_by_player: HashMap<String, HashSet<uuid::Uuid>> = HashMap::new();
+        for (player_id, community_id) in anonymized {
+            if !or_ise!(can_view_player_in_community(data, &player_id, community_id, viewer_id).await) {
+                hidden_by_player.entry(player_id).or_default().insert(community_id);
             }
-            communities_by_player.entry(community.player_id.clone()).or_default().push(community.into());
+        }
+        let mut communities_by_player: HashMap<String, Vec<DbGlobalCommunityPlaytime>> = HashMap::new();
+        for community in communities {
+            let hidden = hidden_by_player.get(&community.player_id)
+                .is_some_and(|hidden| hidden.contains(&community.community_id));
+            if !hidden {
+                communities_by_player.entry(community.player_id.clone()).or_default().push(community);
+            }
         }
 
         let mut result = Vec::with_capacity(players.len());
         for row in players {
             let id = row.player_id.clone();
+            let visible = communities_by_player.remove(&id).unwrap_or_default();
+            let partly_hidden = hidden_by_player.contains_key(&id);
+            if partly_hidden && visible.is_empty() {
+                continue;
+            }
             let pfp = match id.parse::<i64>() {
                 Ok(steam_id) => get_cached_profile(&data.cache, &steam_id).await
                     .map(|profile| PlayerProfilePicture::from_full_url(id.clone(), profile.url)),
                 Err(_) => None,
             };
+            let visible_servers: i64 = visible.iter().map(|c| c.server_count).sum();
             let mut player: GlobalPlayerBrief = row.into();
-            player.communities = communities_by_player.remove(&id).unwrap_or_default();
+            player.communities = visible.iter_into();
+            if partly_hidden {
+                player.total_playtime = player.communities.iter().map(|c| c.total_playtime).sum();
+                player.rank = -1;
+                player.server_count = visible_servers;
+            }
             player.pfp = pfp;
             result.push(player);
         }
@@ -492,7 +515,7 @@ impl ServerApi {
             FROM player_server_session pss
             JOIN player p ON p.player_id = pss.player_id
             JOIN server sc ON sc.server_id = pss.server_id
-            LEFT JOIN website.user_anonymization ua
+            LEFT JOIN website.effective_user_anonymization ua
                    ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                   AND ua.community_id = sc.community_id
             WHERE pss.ended_at IS NULL AND CURRENT_TIMESTAMP - pss.last_verified < INTERVAL '20 minutes'
@@ -506,7 +529,10 @@ impl ServerApi {
         let result = or_ise!(cached_response(&viewer_cache_key, &app.cache, 2 * 60, func).await).result;
         let converted = result.into_iter().map(|e| {
             let server_id = e.server_id.clone();
-            let player_detail: PlayerDetailSession = e.into();
+            let mut player_detail: PlayerDetailSession = e.into();
+            if player_detail.is_anonymous {
+                player_detail.mask();
+            }
             PlayerDetailSessionCommunity{ player_detail, server_id }
         }).collect::<Vec<_>>();
 

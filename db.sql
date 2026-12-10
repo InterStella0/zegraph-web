@@ -691,6 +691,69 @@ CREATE TRIGGER update_user_anonymization_timestamp
     FOR EACH ROW
     EXECUTE FUNCTION update_anonymization_timestamp();
 
+-- Applies to every community, present and future. Read through effective_user_anonymization.
+CREATE TABLE website.user_global_anonymization (
+    user_id BIGINT PRIMARY KEY REFERENCES website.steam_user(user_id) ON DELETE CASCADE,
+    anonymized BOOLEAN NOT NULL DEFAULT FALSE,
+    hide_location BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_user_global_anon_user_text
+    ON website.user_global_anonymization ((user_id::text));
+
+CREATE TRIGGER update_user_global_anonymization_timestamp
+    BEFORE UPDATE ON website.user_global_anonymization
+    FOR EACH ROW
+    EXECUTE FUNCTION update_anonymization_timestamp();
+
+-- Per-community settings OR'd with the global one; every privacy read goes through this.
+CREATE VIEW website.effective_user_anonymization AS
+SELECT ua.user_id,
+       ua.community_id,
+       ua.anonymized OR COALESCE(g.anonymized, FALSE) AS anonymized,
+       ua.hide_location OR COALESCE(g.hide_location, FALSE) AS hide_location
+FROM website.user_anonymization ua
+LEFT JOIN website.user_global_anonymization g ON g.user_id = ua.user_id
+UNION ALL
+SELECT g.user_id, c.community_id, g.anonymized, g.hide_location
+FROM website.user_global_anonymization g
+CROSS JOIN community c
+WHERE (g.anonymized OR g.hide_location)
+  AND NOT EXISTS (
+      SELECT 1 FROM website.user_anonymization ua
+      WHERE ua.user_id = g.user_id AND ua.community_id = c.community_id
+  );
+
+CREATE OR REPLACE FUNCTION website.is_player_anonymized(p_player_id TEXT, p_community_id UUID)
+RETURNS BOOLEAN AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM player p
+        JOIN website.effective_user_anonymization ua
+          ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+         AND ua.community_id = p_community_id
+        WHERE p.player_id = p_player_id AND ua.anonymized
+    )
+$$ LANGUAGE sql STABLE;
+
+CREATE OR REPLACE FUNCTION website.is_player_anonymized_on_server(p_player_id TEXT, p_server_id TEXT)
+RETURNS BOOLEAN AS $$
+    SELECT website.is_player_anonymized(p_player_id, s.community_id)
+    FROM server s WHERE s.server_id = p_server_id
+$$ LANGUAGE sql STABLE;
+
+CREATE OR REPLACE FUNCTION website.is_player_anonymized_anywhere(p_player_id TEXT)
+RETURNS BOOLEAN AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM player p
+        JOIN website.effective_user_anonymization ua
+          ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+        WHERE p.player_id = p_player_id AND ua.anonymized
+    )
+$$ LANGUAGE sql STABLE;
+
 CREATE OR REPLACE FUNCTION website.is_superuser(check_user_id BIGINT)
 RETURNS BOOLEAN AS $$
 BEGIN
@@ -1112,7 +1175,12 @@ SELECT
         JOIN player p ON p.player_id = pss.player_id
         WHERE pss.ended_at IS NULL
         AND CURRENT_TIMESTAMP - pss.started_at < INTERVAL '1 DAY'
-        AND p.location IS NOT NULL;
+        AND p.location IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM website.effective_user_anonymization ua
+            WHERE ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+              AND (ua.hide_location OR ua.anonymized)
+        );
 
 CREATE MATERIALIZED VIEW player_server_timed AS
 SELECT
@@ -1128,7 +1196,12 @@ SELECT
     p.location AS geometry
 FROM player_server_session pss
     JOIN player p ON p.player_id::text = pss.player_id::text
-WHERE p.location IS NOT NULL;
+WHERE p.location IS NOT NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM website.effective_user_anonymization ua
+      WHERE ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+        AND (ua.hide_location OR ua.anonymized)
+  );
 
 CREATE INDEX player_server_session_mv_geometry_gist
     ON player_server_timed
@@ -1144,7 +1217,7 @@ CREATE MATERIALIZED VIEW server_player_names AS
     ) known
     JOIN player p ON p.player_id = known.player_id
     JOIN server s ON s.server_id = known.server_id
-    LEFT JOIN website.user_anonymization ua
+    LEFT JOIN website.effective_user_anonymization ua
         ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
        AND ua.community_id = s.community_id;
 
