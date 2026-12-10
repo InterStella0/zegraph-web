@@ -1,10 +1,12 @@
 'use client';
 
-import { ProfileResponse, UserAnonymization } from "types/community";
+import { GlobalAnonymization, ProfileResponse, UserAnonymization } from "types/community";
 import CommunityConnectionCard, { AnonymizeType, CONNECTION_COLUMNS } from "./CommunityConnectionCard";
 import { useState, useOptimistic, startTransition, use } from "react";
 import { useTranslations } from "next-intl";
 import { sendJson } from "lib/sendJson";
+import { Switch } from "components/ui/switch";
+import { Label } from "components/ui/label";
 import { Skeleton } from "components/ui/skeleton";
 import { range } from "utils/generalUtils";
 import { useProfileCommunities } from "./ProfileContext";
@@ -31,13 +33,29 @@ export default function UserCommunityConnections({ profilePromise }: { profilePr
     const tHeader = useTranslations('players.profile.header');
     const profile = use(profilePromise);
     const { communities: ordered } = useProfileCommunities();
-    const { communities, can_manage_anonymization: canManageAnonymization, anonymization } = profile;
+    const { communities, can_manage_anonymization: canManageAnonymization, anonymization, global_anonymization } = profile;
     const targetUserId = profile.is_owner ? undefined : profile.steamid;
 
     const [settings, setSettings] = useState<Settings>(() => new Map((anonymization ?? [])
         .filter(setting => setting.community_id)
         .map(setting => [setting.community_id, setting])));
     const [optimisticSettings, addOptimisticSetting] = useOptimistic(settings, withSetting);
+    const [globalHidden, setGlobalHidden] = useState(global_anonymization?.anonymized ?? false);
+    const [optimisticGlobalHidden, setOptimisticGlobalHidden] = useOptimistic(globalHidden);
+
+    const handleToggleGlobal = async (value: boolean) => {
+        try {
+            startTransition(() => setOptimisticGlobalHidden(value));
+            const data: GlobalAnonymization = await sendJson('/users/anonymize/global', 'POST', {
+                ...(targetUserId ? { user_id: targetUserId } : {}),
+                anonymize: value,
+                hide_location: value,
+            });
+            startTransition(() => setGlobalHidden(data.anonymized));
+        } catch (error) {
+            console.error('Failed to update global anonymization:', error);
+        }
+    };
 
     const handleToggleAnonymize = async (communityId: string, type: AnonymizeType, value: boolean, current: UserAnonymization | null) => {
         try {
@@ -75,6 +93,23 @@ export default function UserCommunityConnections({ profilePromise }: { profilePr
                 actions={ordered.length > 0 && <span className="text-sm text-muted-foreground">{t('expandHint')}</span>}
             />
 
+            {canManageAnonymization && (
+                <div className={`mb-3 flex items-start gap-3 rounded-lg border border-border/60 p-3 ${SURFACE}`}>
+                    <Switch
+                        id="hide-everywhere"
+                        checked={optimisticGlobalHidden}
+                        onCheckedChange={handleToggleGlobal}
+                        className="mt-0.5"
+                    />
+                    <div className="min-w-0">
+                        <Label htmlFor="hide-everywhere" className="cursor-pointer text-sm font-medium">
+                            {t('hideEverywhere')}
+                        </Label>
+                        <p className="text-xs text-muted-foreground">{t('hideEverywhereHint')}</p>
+                    </div>
+                </div>
+            )}
+
             {ordered.length === 0 ? (
                 <p className={`py-8 text-center text-muted-foreground ${SURFACE}`}>{t('empty')}</p>
             ) : (
@@ -96,6 +131,7 @@ export default function UserCommunityConnections({ profilePromise }: { profilePr
                                 settings={optimisticSettings.get(community.id) ?? null}
                                 onToggleAnonymize={handleToggleAnonymize}
                                 showAnonymizeToggle={canManageAnonymization}
+                                globalHidden={optimisticGlobalHidden}
                                 scaleMax={scaleMax}
                                 defaultOpen={index === 0}
                                 index={index}

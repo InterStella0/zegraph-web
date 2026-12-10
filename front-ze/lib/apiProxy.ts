@@ -41,7 +41,8 @@ const passThrough = async (response: Response) =>
 
 /**
  * Calls the backend as the signed-in user. With a cache preset, only a fresh successful payload
- * (`code` 0 and not `is_stale`) is marked cacheable; everything else gets NO_CACHE.
+ * (`code` 0 and not `is_stale`) fetched without a viewer token is marked cacheable; everything else
+ * gets NO_CACHE, since a signed-in response can hold what only that viewer may see.
  */
 async function callBackend(endpoint: string, params: Record<string, string>, init: RequestInit, cache?: CachePreset) {
     const session = await auth();
@@ -57,7 +58,7 @@ async function callBackend(endpoint: string, params: Record<string, string>, ini
             ? NextResponse.json(data, { status: backendResponse.status })
             : await passThrough(backendResponse);
         if (!cache) return response;
-        const cacheable = data?.code === 0 && data?.data?.is_stale !== true;
+        const cacheable = !headers.Authorization && data?.code === 0 && data?.data?.is_stale !== true;
         return withCacheHeaders(response, cacheable ? cache : 'NO_CACHE');
     });
 }

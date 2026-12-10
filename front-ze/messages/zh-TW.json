@@ -570,7 +570,9 @@
         "expandHint": "展開社群以查看其伺服器",
         "community": "社群",
         "playtime": "遊玩時間",
-        "rank": "排名"
+        "rank": "排名",
+        "hideEverywhere": "在所有地方隱藏我",
+        "hideEverywhereHint": "在所有社群（包括日後新增的社群）中匿名並隱藏你的位置。開啟期間，各社群的開關無法撤銷此設定。"
       },
       "connectionCard": {
         "linkedNames": "關聯名稱 · {count}",

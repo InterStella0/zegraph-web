@@ -570,7 +570,9 @@
         "expandHint": "Kembangkan komuniti untuk melihat pelayannya",
         "community": "Komuniti",
         "playtime": "Masa bermain",
-        "rank": "Kedudukan"
+        "rank": "Kedudukan",
+        "hideEverywhere": "Sembunyikan saya di semua tempat",
+        "hideEverywhereHint": "Menyamarkan anda dan menyembunyikan lokasi anda dalam setiap komuniti, termasuk yang ditambah kemudian. Semasa aktif, suis setiap komuniti tidak dapat membatalkannya."
       },
       "connectionCard": {
         "linkedNames": "NAMA BERTAUT · {count}",

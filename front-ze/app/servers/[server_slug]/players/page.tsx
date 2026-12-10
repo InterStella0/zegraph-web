@@ -22,7 +22,7 @@ export async function generateMetadata({ params}: ServerPageProps): Promise<Meta
         if (stats)
             description += ' ' + t('uniquePlayers', {players: stats.all_time.total_players, countries: stats.all_time.countries});
         const topPlayer = topPlayers?.players?.[0]
-        if (topPlayer)
+        if (topPlayer && !topPlayer.is_anonymous)
             description += ' ' + t('topPlayerToday', {name: topPlayer.name, hours: formatHours(topPlayer.total_playtime)});
         if (server.players)
             description += ' ' + t('playersOnline', {count: server.players});

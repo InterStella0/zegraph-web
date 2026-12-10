@@ -130,6 +130,12 @@ export interface UserAnonymization {
     hide_location: boolean;
 }
 
+export interface GlobalAnonymization {
+    user_id: string;
+    anonymized: boolean;
+    hide_location: boolean;
+}
+
 export interface ProfileResponse {
     steamid: string;
     name: string | null;
@@ -138,6 +144,7 @@ export interface ProfileResponse {
     is_owner: boolean;
     can_manage_anonymization: boolean;
     anonymization: UserAnonymization[] | null;
+    global_anonymization: GlobalAnonymization | null;
     steam_items: SteamProfileItems | null;
 }
 

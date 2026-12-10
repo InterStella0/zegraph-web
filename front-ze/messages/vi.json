@@ -570,7 +570,9 @@
         "expandHint": "Mở rộng một cộng đồng để xem các máy chủ",
         "community": "Cộng đồng",
         "playtime": "Thời gian chơi",
-        "rank": "Hạng"
+        "rank": "Hạng",
+        "hideEverywhere": "Ẩn tôi ở mọi nơi",
+        "hideEverywhereHint": "Ẩn danh và ẩn vị trí của bạn trong mọi cộng đồng, kể cả những cộng đồng được thêm sau này. Khi bật, công tắc của từng cộng đồng không thể hủy nó."
       },
       "connectionCard": {
         "linkedNames": "TÊN LIÊN KẾT · {count}",

@@ -570,7 +570,9 @@
         "expandHint": "Expand a community to see its servers",
         "community": "Community",
         "playtime": "Playtime",
-        "rank": "Rank"
+        "rank": "Rank",
+        "hideEverywhere": "Hide me everywhere",
+        "hideEverywhereHint": "Anonymizes you and hides your location in every community, including ones added later. Per-community switches can't undo it while it's on."
       },
       "connectionCard": {
         "linkedNames": "LINKED NAMES · {count}",

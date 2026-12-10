@@ -320,6 +320,9 @@ impl GlobalMapApi {
         let name_pattern = player_name.as_ref()
             .map(|n| format!("%{}%", n.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
 
+        let anonymizer = BriefAnonymizer::global(app, user_token.as_ref().map(|t| t.id)).await;
+        let reveal_all = anonymizer.reveals_all();
+        let viewer_ids = anonymizer.viewer_player_ids();
         let sql_func = || sqlx::query_as!(DbPlayerBrief, r#"
             WITH totals AS (
                 SELECT COALESCE(p.associated_player_id, p.player_id) AS player_id,
@@ -341,7 +344,9 @@ impl GlobalMapApi {
                 SELECT r.*, COUNT(*) OVER() AS total_players
                 FROM ranked r
                 JOIN player cp ON cp.player_id = r.player_id
-                WHERE $4::TEXT IS NULL OR cp.player_name ILIKE $4
+                WHERE $4::TEXT IS NULL
+                   OR (cp.player_name ILIKE $4
+                       AND ($5 OR r.player_id = ANY($6) OR NOT website.is_player_anonymized_anywhere(r.player_id)))
             ),
             pages AS (
                 SELECT *
@@ -362,7 +367,7 @@ impl GlobalMapApi {
                 (last.ended_at - last.started_at) AS "last_played_duration?",
                 EXISTS (
                     SELECT 1
-                    FROM website.user_anonymization ua
+                    FROM website.effective_user_anonymization ua
                     WHERE ua.user_id::TEXT = p.player_id AND ua.anonymized
                 ) AS "is_anonymous!"
             FROM pages pg
@@ -391,7 +396,7 @@ impl GlobalMapApi {
                 LIMIT 1
             ) last ON TRUE
             ORDER BY pg.rank
-        "#, map_name, GLOBAL_MAP_PLAYERS_PAGE_SIZE, offset, name_pattern.as_deref()).fetch_all(pool);
+        "#, map_name, GLOBAL_MAP_PLAYERS_PAGE_SIZE, offset, name_pattern.as_deref(), reveal_all, &viewer_ids[..]).fetch_all(pool);
 
         let rows = match &player_name {
             Some(player_name) => or_ise!(
@@ -412,11 +417,10 @@ impl GlobalMapApi {
             .unwrap_or_default();
 
         let mut players: Vec<PlayerBrief> = rows.iter_into();
-        let anonymizer = BriefAnonymizer::global(app, user_token.as_ref().map(|t| t.id)).await;
         if player_name.is_some() {
-            anonymizer.retain_visible(&mut players);
+            anonymizer.retain_visible(app, &mut players).await;
         } else {
-            anonymizer.apply(&mut players);
+            anonymizer.apply(app, &mut players).await;
         }
         response!(ok BriefPlayers { total_players, players })
     }

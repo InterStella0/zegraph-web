@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::{response, FastCache, AppData};
 use crate::api_models::common::*;
 use crate::api_models::misc::ProviderResponse;
-use crate::api_models::players::{PlayerBrief, PlayerDetailSession, PlayerSeen, SteamProfileBackground, SteamProfileItems};
+use crate::api_models::players::{PlayerBrief, PlayerDetailSession, PlayerTableRank, PlayerSeen, SteamProfileBackground, SteamProfileItems};
 use crate::api_models::radars::CountryPlayer;
 use crate::models::players::DbPlayerBrief;
 use crate::models::servers::DbServer;
@@ -162,7 +162,7 @@ pub async fn can_view_player_in_community(
             COALESCE(website.is_superuser($3::BIGINT), FALSE) AS "is_superuser!",
             COALESCE(website.is_community_admin($3::BIGINT, $2), FALSE) AS "is_community_admin!"
          FROM player p
-         LEFT JOIN website.user_anonymization ua
+         LEFT JOIN website.effective_user_anonymization ua
            ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
           AND ua.community_id = $2
          WHERE p.player_id = $1"#,
@@ -230,8 +230,10 @@ pub async fn check_superuser_or_map_manager(app: &AppData, user_id: i64) -> bool
 }
 
 pub async fn is_player_activity_anonymized(app: &AppData, server_id: &str, player_id: &str) -> bool {
-    let Ok(Some(community_id)) = server_community_id(app, server_id).await else {
-        return false;
+    let community_id = match server_community_id(app, server_id).await {
+        Ok(Some(community_id)) => community_id,
+        Ok(None) => return false,
+        Err(_) => return true,
     };
 
     let func = || async {
@@ -239,42 +241,113 @@ pub async fn is_player_activity_anonymized(app: &AppData, server_id: &str, playe
             .await
             .map(|visible| !visible)
     };
-    let key = format!("anon-check-v2:{server_id}:{player_id}");
-    cached_response(&key, &app.cache, 60, func)
+    let key = format!("anon-check-v3:{server_id}:{player_id}");
+    cached_response(&key, &app.cache, 15, func)
         .await
         .map(|result| result.result)
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
+/// Which players among `player_ids` are anonymized, read live (never from a cache or the
+/// `server_player_names` view). `server_id: None` means anonymized in any community. Fails closed:
+/// on a database error every id is reported anonymized.
+pub async fn anonymized_player_ids(
+    app: &AppData,
+    server_id: Option<&str>,
+    player_ids: &[String],
+) -> HashSet<String> {
+    if player_ids.is_empty() {
+        return HashSet::new();
+    }
+    let result = sqlx::query_scalar!(
+        r#"SELECT t.player_id AS "player_id!"
+           FROM unnest($1::TEXT[]) AS t(player_id)
+           WHERE CASE WHEN $2::TEXT IS NULL
+                      THEN website.is_player_anonymized_anywhere(t.player_id)
+                      ELSE COALESCE(website.is_player_anonymized_on_server(t.player_id, $2), FALSE)
+                 END"#,
+        player_ids,
+        server_id,
+    )
+    .fetch_all(&*app.pool)
+    .await;
+    match result {
+        Ok(rows) => rows.into_iter().collect(),
+        Err(e) => {
+            tracing::error!("Anonymization lookup failed, masking every row: {e}");
+            player_ids.iter().cloned().collect()
+        }
+    }
+}
 
 pub struct BriefAnonymizer {
     reveal_all: bool,
     viewer_player_ids: HashSet<String>,
+    server_id: Option<String>,
 }
 
 impl BriefAnonymizer {
+    /// Rows from `server_id`: superusers and that community's admins see everyone.
     pub async fn new(app: &AppData, server_id: &str, viewer_id: Option<i64>) -> Self {
+        let server_id = Some(server_id.to_string());
         let Some(viewer_id) = viewer_id else {
-            return Self { reveal_all: false, viewer_player_ids: HashSet::new() };
+            return Self { reveal_all: false, viewer_player_ids: HashSet::new(), server_id };
         };
         let reveal_all = check_superuser(app, viewer_id).await
-            || is_community_admin_of_server(app, viewer_id, server_id).await;
-        Self { reveal_all, viewer_player_ids: viewer_player_ids(app, viewer_id).await }
+            || is_community_admin_of_server(app, viewer_id, server_id.as_deref().unwrap_or_default()).await;
+        Self { reveal_all, viewer_player_ids: viewer_player_ids(app, viewer_id).await, server_id }
     }
 
+    /// Rows spanning communities: a player anonymized anywhere is hidden; only superusers see them.
     pub async fn global(app: &AppData, viewer_id: Option<i64>) -> Self {
         let Some(viewer_id) = viewer_id else {
-            return Self { reveal_all: false, viewer_player_ids: HashSet::new() };
+            return Self { reveal_all: false, viewer_player_ids: HashSet::new(), server_id: None };
         };
         let reveal_all = check_superuser(app, viewer_id).await;
-        Self { reveal_all, viewer_player_ids: viewer_player_ids(app, viewer_id).await }
+        Self { reveal_all, viewer_player_ids: viewer_player_ids(app, viewer_id).await, server_id: None }
+    }
+
+    pub fn reveals_all(&self) -> bool {
+        self.reveal_all
+    }
+
+    pub fn viewer_player_ids(&self) -> Vec<String> {
+        self.viewer_player_ids.iter().cloned().collect()
+    }
+
+    pub async fn can_see(&self, app: &AppData, player_id: &str) -> bool {
+        self.reveal(player_id)
+            || anonymized_player_ids(app, self.server_id.as_deref(), &[player_id.to_string()]).await.is_empty()
     }
 
     fn reveal(&self, player_id: &str) -> bool {
         self.reveal_all || self.viewer_player_ids.contains(player_id)
     }
 
-    pub fn apply<T: AnonRow>(&self, rows: &mut [T]) {
+    /// Re-reads every row's anonymization live, so a stale flag from a cache or materialized view
+    /// can never unmask anyone, then masks what this viewer may not see.
+    pub async fn apply<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) {
+        self.refresh(app, rows).await;
+        self.apply_flags(rows);
+    }
+
+    /// Like [`Self::apply`], but drops hidden rows instead of masking them. Use it wherever the
+    /// rows were picked by a name or id search, since a masked hit still confirms a match.
+    pub async fn retain_visible<T: AnonRow>(&self, app: &AppData, rows: &mut Vec<T>) {
+        self.refresh(app, rows).await;
+        self.retain_flags(rows);
+    }
+
+    async fn refresh<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) {
+        let ids: Vec<String> = rows.iter().map(|row| row.row_id().to_string()).collect();
+        let anonymized = anonymized_player_ids(app, self.server_id.as_deref(), &ids).await;
+        for row in rows.iter_mut() {
+            let hidden = anonymized.contains(row.row_id());
+            row.set_anonymous(hidden);
+        }
+    }
+
+    fn apply_flags<T: AnonRow>(&self, rows: &mut [T]) {
         for row in rows.iter_mut() {
             let hidden = row.is_anonymous();
             if hidden && !self.reveal(row.row_id()) {
@@ -286,9 +359,9 @@ impl BriefAnonymizer {
         }
     }
 
-    pub fn retain_visible<T: AnonRow>(&self, rows: &mut Vec<T>) {
+    fn retain_flags<T: AnonRow>(&self, rows: &mut Vec<T>) {
         rows.retain(|row| !(row.is_anonymous() && !self.reveal(row.row_id())));
-        self.apply(rows);
+        self.apply_flags(rows);
     }
 }
 
@@ -330,7 +403,10 @@ pub trait AnonRow {
 
 macro_rules! anon_row {
     (@mask $s:ident, rotate_id) => { $s.id = Uuid::new_v4().to_string(); };
-    (@mask $s:ident, keep_id) => {};
+    (@mask $s:ident, rotate_session) => {
+        $s.id = Uuid::new_v4().to_string();
+        $s.session_id = Uuid::new_v4().to_string();
+    };
     ($($t:ty => $new_id:tt),* $(,)?) => {$(
         impl AnonRow for $t {
             fn row_id(&self) -> &str { &self.id }
@@ -347,7 +423,7 @@ macro_rules! anon_row {
     )*};
 }
 
-anon_row!(PlayerBrief => rotate_id, PlayerSeen => rotate_id, CountryPlayer => rotate_id, PlayerDetailSession => keep_id);
+anon_row!(PlayerTableRank => rotate_id, PlayerBrief => rotate_id, PlayerSeen => rotate_id, CountryPlayer => rotate_id, PlayerDetailSession => rotate_session);
 
 #[allow(dead_code)]
 pub struct UserTokenAuthorized{
@@ -1239,13 +1315,14 @@ mod anonymizer_tests {
         BriefAnonymizer {
             reveal_all,
             viewer_player_ids: viewer_ids.iter().map(|id| (*id).to_string()).collect(),
+            server_id: None,
         }
     }
 
     #[test]
     fn an_anonymous_viewer_sees_anonymized_players_masked() {
         let mut rows = vec![session("111", "RealName", true), session("222", "Public", false)];
-        anonymizer(false, &[]).apply(&mut rows);
+        anonymizer(false, &[]).apply_flags(&mut rows);
 
         assert_eq!(rows[0].name, "Anonymous", "an opted-out player's name must not reach a stranger");
         assert!(rows[0].is_anonymous, "the masked row still reports itself as anonymous");
@@ -1258,7 +1335,7 @@ mod anonymizer_tests {
     #[test]
     fn a_player_always_sees_their_own_name() {
         let mut rows = vec![session("111", "RealName", true)];
-        anonymizer(false, &["111"]).apply(&mut rows);
+        anonymizer(false, &["111"]).apply_flags(&mut rows);
 
         assert_eq!(rows[0].name, "RealName", "you are never anonymised to yourself");
         assert!(!rows[0].is_anonymous, "and the row is not flagged as masked");
@@ -1271,7 +1348,7 @@ mod anonymizer_tests {
     #[test]
     fn reveal_all_unmasks_every_row() {
         let mut rows = vec![session("111", "RealName", true)];
-        anonymizer(true, &["999"]).apply(&mut rows);
+        anonymizer(true, &["999"]).apply_flags(&mut rows);
 
         assert_eq!(rows[0].name, "RealName");
         assert!(!rows[0].is_anonymous);
@@ -1279,17 +1356,18 @@ mod anonymizer_tests {
     }
 
     #[test]
-    fn masking_keeps_the_player_id() {
+    fn masking_replaces_the_player_and_session_ids() {
         let mut rows = vec![session("111", "RealName", true)];
-        anonymizer(false, &[]).apply(&mut rows);
+        anonymizer(false, &[]).apply_flags(&mut rows);
 
-        assert_eq!(rows[0].id, "111", "player_id is preserved, matching the query this replaced");
+        assert_ne!(rows[0].id, "111", "a masked row must not carry the real SteamID");
+        assert_ne!(rows[0].session_id, "session-111", "nor a session id that leads back to it");
     }
 
     #[test]
     fn a_player_sees_an_anonymized_linked_player_row() {
         let mut rows = vec![session("linked-id", "RealName", true)];
-        anonymizer(false, &["canonical-id", "linked-id"]).apply(&mut rows);
+        anonymizer(false, &["canonical-id", "linked-id"]).apply_flags(&mut rows);
 
         assert_eq!(rows[0].name, "RealName");
         assert!(!rows[0].is_anonymous);
@@ -1303,7 +1381,7 @@ mod anonymizer_tests {
             session("222", "Public", false),
             session("333", "Stranger", true),
         ];
-        anonymizer(false, &["111"]).retain_visible(&mut rows);
+        anonymizer(false, &["111"]).retain_flags(&mut rows);
 
         assert_eq!(rows.len(), 2, "the row the viewer may not see is dropped entirely");
         assert_eq!(rows[0].name, "RealName");

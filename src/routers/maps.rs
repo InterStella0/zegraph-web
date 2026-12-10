@@ -1029,7 +1029,7 @@ impl MapApi{
             update_online_brief(&pool, cache, &server.server_id, &mut players).await;
         }
         let anonymizer = BriefAnonymizer::new(app, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-        anonymizer.apply(&mut players);
+        anonymizer.apply(app, &mut players).await;
         response!(ok players)
     }
     /// Geographic (continent-level) player distribution during a single map-play session.
@@ -1055,6 +1055,11 @@ impl MapApi{
               WHERE pss.server_id = $1
                 AND tstzrange(pss.started_at, pss.ended_at) && tstzrange(smp.started_at, smp.ended_at)
 				AND p.location_code->>'country' IS NOT NULL
+				AND NOT EXISTS (
+				    SELECT 1 FROM website.effective_user_anonymization ua
+				    WHERE ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
+				      AND (ua.hide_location OR ua.anonymized)
+				)
             ),
             deduplicated_countries AS (
               SELECT
@@ -1379,9 +1384,9 @@ impl MapApi{
             let mut players: Vec<PlayerBrief> = rows.iter_into();
             let anonymizer = BriefAnonymizer::new(app, &server_id, user_token.as_ref().map(|t| t.id)).await;
             if player_name.is_some() {
-                anonymizer.retain_visible(&mut players);
+                anonymizer.retain_visible(app, &mut players).await;
             } else {
-                anonymizer.apply(&mut players);
+                anonymizer.apply(app, &mut players).await;
             }
             let total_players = players.len() as i64;
             let players = players.into_iter()
@@ -1391,9 +1396,13 @@ impl MapApi{
             return response!(ok BriefPlayers { total_players, players })
         }
 
+        let anonymizer = BriefAnonymizer::new(app, &server_id, user_token.as_ref().map(|t| t.id)).await;
         let (rows, is_new) = match &player_name {
             Some(player_name) => {
-                let name_pattern = format!("%{player_name}%");
+                let escaped = player_name.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+                let name_pattern = format!("%{escaped}%");
+                let reveal_all = anonymizer.reveals_all();
+                let viewer_ids = anonymizer.viewer_player_ids();
                 let rows = or_ise!(sqlx::query_as!(DbPlayerBrief, "
                     WITH bot_map_ranks AS MATERIALIZED (
                         SELECT bmr.map_rank
@@ -1411,6 +1420,8 @@ impl MapApi{
                         JOIN player p ON p.player_id = pmt.player_id
                         WHERE pmt.server_id = $1 AND pmt.map = $2 AND p.player_name ILIKE $5
                           AND NOT EXISTS (SELECT 1 FROM bot_player b WHERE b.player_id = pmt.player_id)
+                          AND ($6 OR pmt.player_id = ANY($7)
+                               OR NOT COALESCE(website.is_player_anonymized_on_server(pmt.player_id, $1), TRUE))
                         ORDER BY pmr.map_rank
                         LIMIT $3 OFFSET $4
                     )
@@ -1448,7 +1459,7 @@ impl MapApi{
                         LIMIT 1
                     ) op ON TRUE
                     ORDER BY pg.rank
-                ", server_id, map_name, pagination_size, offset, name_pattern).fetch_all(pool).await, e => "Failed to search map players for {server_id}:{map_name}:{player_name}: {e}");
+                ", server_id, map_name, pagination_size, offset, name_pattern, reveal_all, &viewer_ids[..]).fetch_all(pool).await, e => "Failed to search map players for {server_id}:{map_name}:{player_name}: {e}");
                 (rows, true)
             },
             None => {
@@ -1521,11 +1532,10 @@ impl MapApi{
         if !is_new {
             update_online_brief(pool, &app.cache, &server_id, &mut players).await;
         }
-        let anonymizer = BriefAnonymizer::new(app, &server_id, user_token.as_ref().map(|t| t.id)).await;
         if player_name.is_some() {
-            anonymizer.retain_visible(&mut players);
+            anonymizer.retain_visible(app, &mut players).await;
         } else {
-            anonymizer.apply(&mut players);
+            anonymizer.apply(app, &mut players).await;
         }
         let value = BriefPlayers {
             total_players: total_player_count,

@@ -1451,7 +1451,7 @@ impl PlayerWorker {
             FROM website.player_server_relationship r
             JOIN player p ON p.player_id = r.meet_player_id
             JOIN server s ON s.server_id = r.server_id
-            LEFT JOIN website.user_anonymization ua
+            LEFT JOIN website.effective_user_anonymization ua
                    ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                   AND ua.community_id = s.community_id
             WHERE r.player_id = $1 AND r.server_id = $2
@@ -1557,7 +1557,7 @@ impl PlayerWorker {
             SELECT p.player_id
             FROM player p
             JOIN server s ON s.server_id = $2
-            JOIN website.user_anonymization ua
+            JOIN website.effective_user_anonymization ua
                  ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                 AND ua.community_id = s.community_id
             WHERE p.player_id = ANY($1) AND COALESCE(ua.anonymized, FALSE)
@@ -1595,7 +1595,7 @@ impl PlayerWorker {
                 FROM server_player_names spn
                 JOIN player p ON p.player_id = spn.player_id
                 JOIN server s ON s.server_id = spn.server_id
-                LEFT JOIN website.user_anonymization ua
+                LEFT JOIN website.effective_user_anonymization ua
                        ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                       AND ua.community_id = s.community_id
                 WHERE spn.server_id = $1 AND spn.player_id <> $2

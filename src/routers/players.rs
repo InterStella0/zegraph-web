@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 use std::ops::Add;
 use std::time::Duration;
@@ -121,7 +121,7 @@ pub async fn get_player_cache_key(pool: &Pool<Postgres>, cache: &FastCache, serv
              FROM player_server_session p
              JOIN player target ON target.player_id=p.player_id
              JOIN server s ON s.server_id=p.server_id
-             LEFT JOIN website.user_anonymization ua
+             LEFT JOIN website.effective_user_anonymization ua
                     ON ua.user_id::TEXT=COALESCE(target.associated_player_id, target.player_id)
                    AND ua.community_id=s.community_id
              WHERE p.server_id=$1
@@ -226,7 +226,7 @@ async fn visible_country(app: &AppData, player_id: &str, viewer_id: Option<i64>)
             COALESCE(p.location_code->>'country', canonical.location_code->>'country') AS country,
             COALESCE(p.associated_player_id, p.player_id) AS "canonical_id!",
             EXISTS (
-                SELECT 1 FROM website.user_anonymization ua
+                SELECT 1 FROM website.effective_user_anonymization ua
                 WHERE ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                   AND (ua.hide_location OR ua.anonymized)
             ) AS "hidden!"
@@ -240,6 +240,21 @@ async fn visible_country(app: &AppData, player_id: &str, viewer_id: Option<i64>)
     })?;
     let is_owner = viewer_id.is_some_and(|id| id.to_string() == row.canonical_id);
     if row.hidden && !is_owner { None } else { row.country }
+}
+
+/// Profile pictures are not tied to a community, so anyone anonymized in any community gets none,
+/// except for superusers and the player themself.
+async fn hidden_pfp_ids(app: &AppData, viewer_id: Option<i64>, ids: &[String]) -> HashSet<String> {
+    let anonymized = anonymized_player_ids(app, None, ids).await;
+    if anonymized.is_empty() {
+        return anonymized;
+    }
+    let anonymizer = BriefAnonymizer::global(app, viewer_id).await;
+    if anonymizer.reveals_all() {
+        return HashSet::new();
+    }
+    let own: HashSet<String> = anonymizer.viewer_player_ids().into_iter().collect();
+    anonymized.into_iter().filter(|id| !own.contains(id)).collect()
 }
 
 fn handle_worker_player_result<T>(result: WorkResult<T>) -> Response<T>
@@ -386,7 +401,7 @@ impl PlayerApi{
             matched_players AS (
                 SELECT spn.player_id, spn.player_name,
                        COALESCE(p.associated_player_id, p.player_id) AS canonical_player_id,
-                       spn.is_anonymous,
+                       website.is_player_anonymized(spn.player_id, (SELECT community_id FROM server_community)) AS is_anonymous,
                        EXISTS(SELECT 1 FROM bot_player b WHERE b.player_id = spn.player_id) AS is_bot,
                        CASE WHEN spn.player_id = $2 THEN 0 ELSE 1 END AS id_rank,
                        NULLIF(STRPOS(LOWER(spn.player_name), LOWER($2)), 0) AS name_rank
@@ -416,6 +431,10 @@ impl PlayerApi{
                 COALESCE(a.is_anonymous, FALSE) AS "hidden_from_others!",
                 a.is_bot AS "is_bot!"
             FROM matched_players a
+            WHERE NOT a.is_anonymous
+               OR $4::TEXT = a.canonical_player_id
+               OR COALESCE((SELECT is_superuser FROM user_perms), FALSE)
+               OR COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
             ORDER BY a.id_rank ASC, a.name_rank ASC NULLS LAST
             LIMIT 20;
         "#, format!("%{}%", escaped.to_lowercase()), player_name, server.server_id, user_id
@@ -487,27 +506,13 @@ impl PlayerApi{
                             ELSE mr.rank - (SELECT COUNT(*) FROM bot_ranks br WHERE br.rank < mr.rank)
                         END AS ranked,
                         spn.player_id AS "player_id!",
-                        CASE
-                            WHEN spn.is_anonymous = TRUE
-                                 AND $7::TEXT IS DISTINCT FROM COALESCE(target.associated_player_id, target.player_id)
-                                 AND NOT COALESCE((SELECT is_superuser FROM user_perms), FALSE)
-                                 AND NOT COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
-                            THEN 'Anonymous'
-                            ELSE spn.player_name
-                        END AS "player_name",
+                        spn.player_name AS "player_name",
                         COALESCE(pp.total_playtime, INTERVAL '0') AS "total_playtime!",
                         COALESCE(pp.casual_playtime, INTERVAL '0') AS "casual_playtime!",
                         COALESCE(pp.tryhard_playtime, INTERVAL '0') AS "tryhard_playtime!",
                         COALESCE(pp.mixed_playtime, INTERVAL '0') AS "mixed_playtime!",
-                        CASE
-                            WHEN spn.is_anonymous = TRUE
-                                 AND $7::TEXT IS DISTINCT FROM COALESCE(target.associated_player_id, target.player_id)
-                                 AND NOT COALESCE((SELECT is_superuser FROM user_perms), FALSE)
-                                 AND NOT COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
-                            THEN TRUE
-                            ELSE FALSE
-                        END AS "is_anonymous!",
-                        COALESCE(spn.is_anonymous, FALSE) AS "hidden_from_others!",
+                        FALSE AS "is_anonymous!",
+                        FALSE AS "hidden_from_others!",
                         pb.player_id IS NOT NULL AS "is_bot!"
                     FROM server_player_names spn
                     JOIN player target ON target.player_id = spn.player_id
@@ -521,6 +526,12 @@ impl PlayerApi{
                     END AS rank) mr
                     LEFT JOIN bot_player pb ON pb.player_id=spn.player_id
                     WHERE spn.server_id=$4 AND (spn.player_id=$6 OR LOWER(spn.player_name) LIKE $1)
+                      AND (
+                          NOT website.is_player_anonymized(spn.player_id, (SELECT community_id FROM server_community))
+                          OR $7::TEXT = COALESCE(target.associated_player_id, target.player_id)
+                          OR COALESCE((SELECT is_superuser FROM user_perms), FALSE)
+                          OR COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
+                      )
                     ORDER BY
                          CASE
                             WHEN $5='total' THEN COALESCE(pp.total_playtime, INTERVAL '0')
@@ -560,27 +571,13 @@ impl PlayerApi{
                         COUNT(*) OVER() AS total_players,
                         mr.rank - (SELECT COUNT(*) FROM bot_ranks br WHERE br.rank < mr.rank) AS ranked,
                         spn.player_id AS "player_id!",
-                        CASE
-                            WHEN spn.is_anonymous = TRUE
-                                 AND $5::TEXT IS DISTINCT FROM COALESCE(target.associated_player_id, target.player_id)
-                                 AND NOT COALESCE((SELECT is_superuser FROM user_perms), FALSE)
-                                 AND NOT COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
-                            THEN 'Anonymous'
-                            ELSE spn.player_name
-                        END AS "player_name",
+                        spn.player_name AS "player_name",
                         COALESCE(pp.total_playtime, INTERVAL '0') AS "total_playtime!",
                         COALESCE(pp.casual_playtime, INTERVAL '0') AS "casual_playtime!",
                         COALESCE(pp.tryhard_playtime, INTERVAL '0') AS "tryhard_playtime!",
                         COALESCE(pp.mixed_playtime, INTERVAL '0') AS "mixed_playtime!",
-                        CASE
-                            WHEN spn.is_anonymous = TRUE
-                                 AND $5::TEXT IS DISTINCT FROM COALESCE(target.associated_player_id, target.player_id)
-                                 AND NOT COALESCE((SELECT is_superuser FROM user_perms), FALSE)
-                                 AND NOT COALESCE((SELECT is_community_admin FROM user_perms), FALSE)
-                            THEN TRUE
-                            ELSE FALSE
-                        END AS "is_anonymous!",
-                        COALESCE(spn.is_anonymous, FALSE) AS "hidden_from_others!",
+                        FALSE AS "is_anonymous!",
+                        FALSE AS "hidden_from_others!",
                         FALSE AS "is_bot!"
                     FROM server_player_names spn
                     JOIN player target ON target.player_id = spn.player_id
@@ -614,17 +611,11 @@ impl PlayerApi{
             .and_then(|e| e.total_players)
             .unwrap_or_default();
         let mut value: Vec<PlayerTableRank> = resulted.iter_into();
-
-        if !is_searching{
-            for player_table in value.iter_mut(){
-                if player_table.is_anonymous && player_table.name == "Anonymous"{
-                    (*player_table).id = uuid::Uuid::new_v4().to_string()
-                }
-            }
-        }else{
-            value = value.into_iter()
-                .filter(|v| !(v.is_anonymous && v.name == "Anonymous"))
-                .collect::<Vec<_>>();
+        let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_id).await;
+        if is_searching {
+            anonymizer.retain_visible(data.0, &mut value).await;
+        } else {
+            anonymizer.apply(data.0, &mut value).await;
         }
 
         response!(ok PlayersTableRanked {
@@ -640,12 +631,24 @@ impl PlayerApi{
     /// Zombie Escape stats, combined across Skial's NA and EU servers (all four cached for an hour).
     /// 404s for every other server, and for players the source has no row for.
     #[oai(path="/servers/:server_id/players/:player_id/external_stats", method="get")]
-    async fn get_external_stats(&self, Data(app): Data<&AppData>, extract: PlayerExtractor, OptionalAnonymousTokenBearer(_user_token): OptionalAnonymousTokenBearer) -> Response<PlayerExternalStats>{
+    async fn get_external_stats(&self, Data(app): Data<&AppData>, extract: PlayerExtractor, OptionalAnonymousTokenBearer(user_token): OptionalAnonymousTokenBearer) -> Response<PlayerExternalStats>{
         let Some(source) = ExternalStatsSource::for_server(&extract.server.server_id) else {
             return response!(err "Server does not have this stats", ErrorCode::NotFound)
         };
+        let player_id = extract.player.player_id.clone();
         let context = PlayerContext::from(extract);
-        handle_worker_player_result(app.player_worker.get_external_stats(&context, source).await)
+        let mut stats = match app.player_worker.get_external_stats(&context, source).await {
+            Ok(stats) => stats,
+            Err(e) => return handle_worker_player_result(Err(e)),
+        };
+        if let PlayerExternalStats::Nide(nide) = &mut stats {
+            let viewer_id = user_token.as_ref().map(|t| t.user_id());
+            if visible_country(app, &player_id, viewer_id).await.is_none() {
+                nide.country = None;
+                nide.country_code = None;
+            }
+        }
+        response!(ok stats)
     }
     /// Players currently connected to a server.
     ///
@@ -671,7 +674,7 @@ impl PlayerApi{
             FROM player_server_session pss
             JOIN player p ON p.player_id = pss.player_id
             JOIN server s ON s.server_id = pss.server_id
-            LEFT JOIN website.user_anonymization ua
+            LEFT JOIN website.effective_user_anonymization ua
                    ON ua.user_id::TEXT = COALESCE(p.associated_player_id, p.player_id)
                   AND ua.community_id = s.community_id
             WHERE pss.server_id = $1 AND pss.ended_at IS NULL AND (CURRENT_TIMESTAMP - pss.last_verified) < INTERVAL '20 minutes'
@@ -684,7 +687,7 @@ impl PlayerApi{
 
         let mut players: Vec<PlayerDetailSession> = rows.result.iter_into();
         let anonymizer = BriefAnonymizer::new(app, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-        anonymizer.apply(&mut players);
+        anonymizer.apply(app, &mut players).await;
         response!(ok players)
     }
     /// A player's most recent session on a server, or null if they have none there. Cached for 2 minutes.
@@ -702,7 +705,7 @@ impl PlayerApi{
             FROM player_server_session p
             JOIN player target ON target.player_id = p.player_id
             CROSS JOIN server_community sc
-            LEFT JOIN website.user_anonymization ua
+            LEFT JOIN website.effective_user_anonymization ua
                    ON ua.user_id::TEXT = COALESCE(target.associated_player_id, target.player_id)
                   AND ua.community_id = sc.community_id
             WHERE server_id=$1 AND p.player_id=$2
@@ -838,7 +841,7 @@ impl PlayerApi{
              FROM player_server_session p
              JOIN player target ON target.player_id=p.player_id
              JOIN server s ON s.server_id=p.server_id
-             LEFT JOIN website.user_anonymization ua
+             LEFT JOIN website.effective_user_anonymization ua
                     ON ua.user_id::TEXT=COALESCE(target.associated_player_id, target.player_id)
                    AND ua.community_id=s.community_id
                 WHERE p.server_id=$1 AND p.player_id=$2 AND session_id=$3::Text::uuid",
@@ -1080,8 +1083,12 @@ impl PlayerApi{
     /// otherwise. Resolves non-Steam-ID player identifiers through their associated Steam ID.
     #[oai(path = "/players/:player_id/pfp", method = "get")]
     async fn get_player_pfp(
-        &self, Data(app): Data<&AppData>, Path(player_id): Path<String>
+        &self, Data(app): Data<&AppData>, Path(player_id): Path<String>,
+        OptionalTokenBearer(user_token): OptionalTokenBearer,
     ) -> Response<PlayerProfilePicture>{
+        if !hidden_pfp_ids(app, user_token.as_ref().map(|t| t.id), std::slice::from_ref(&player_id)).await.is_empty() {
+            return response!(err "No profile picture!!", ErrorCode::NotFound);
+        }
         let original_player_id = player_id;
         let Some(provider) = &app.steam_provider else {
             return response!(err "This feature is disabled.", ErrorCode::NotImplemented)
@@ -1120,14 +1127,16 @@ impl PlayerApi{
     /// so `/players/{player_id}/pfp` or a later bulk request picks it up.
     #[oai(path = "/players/pfps", method = "get")]
     async fn get_player_pfps(
-        &self, Data(app): Data<&AppData>, Query(ids): Query<KeyList>
+        &self, Data(app): Data<&AppData>, Query(ids): Query<KeyList>,
+        OptionalTokenBearer(user_token): OptionalTokenBearer,
     ) -> Response<HashMap<String, PlayerProfilePicture>>{
         let Some(provider) = &app.steam_provider else {
             return response!(err "This feature is disabled.", ErrorCode::NotImplemented)
         };
+        let hidden = hidden_pfp_ids(app, user_token.as_ref().map(|t| t.id), &ids.0).await;
         let mut steam_ids: Vec<(String, i64)> = vec![];
         let mut unresolved: Vec<String> = vec![];
-        for id in ids.0 {
+        for id in ids.0.into_iter().filter(|id| !hidden.contains(id)) {
             match id.parse::<i64>() {
                 Ok(steam_id) => steam_ids.push((id, steam_id)),
                 Err(_) => unresolved.push(id),
@@ -1166,11 +1175,19 @@ impl PlayerApi{
     /// Backed by `PlayerWorker`'s cache. Requires login.
     #[oai(path="/servers/:server_id/players/:player_id/sessions/:session_id/might_friends", method="get")]
     async fn get_player_approximate_friend(
-        &self, Data(app): Data<&AppData>, _auth: RequiredAnonymousTokenBearer,
+        &self, Data(app): Data<&AppData>,
+        RequiredAnonymousTokenBearer(user_token): RequiredAnonymousTokenBearer,
         extract: PlayerExtractor, Path(session_id): Path<String>,
     ) -> Response<Vec<PlayerSeen>>{
+        let server_id = extract.server.server_id.clone();
         let ctx = PlayerContext::from(extract);
-        handle_worker_player_result(app.player_worker.get_player_approximate_friend(&ctx, &session_id).await)
+        let mut rows = match app.player_worker.get_player_approximate_friend(&ctx, &session_id).await {
+            Ok(rows) => rows,
+            Err(e) => return handle_worker_player_result(Err(e)),
+        };
+        let anonymizer = BriefAnonymizer::new(app, &server_id, Some(user_token.user_id())).await;
+        anonymizer.apply(app, &mut rows).await;
+        response!(ok rows)
     }
     /// Who a player has played with on a server: the players who spent the most time on the
     /// server alongside them, all-time.
@@ -1213,7 +1230,11 @@ impl PlayerApi{
             Err(e) => return handle_worker_player_result(Err(e)),
         };
         let anonymizer = BriefAnonymizer::new(app, &server_id, Some(user_token.user_id())).await;
-        anonymizer.apply(&mut result.rows);
+        if q.as_deref().is_some_and(|q| !q.trim().is_empty()) {
+            anonymizer.retain_visible(app, &mut result.rows).await;
+        } else {
+            anonymizer.apply(app, &mut result.rows).await;
+        }
         response!(ok result)
     }
     /// Asks for this player's "played with" list to be recalculated in the background.

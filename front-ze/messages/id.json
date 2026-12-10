@@ -570,7 +570,9 @@
         "expandHint": "Buka komunitas untuk melihat servernya",
         "community": "Komunitas",
         "playtime": "Waktu bermain",
-        "rank": "Peringkat"
+        "rank": "Peringkat",
+        "hideEverywhere": "Sembunyikan saya di mana saja",
+        "hideEverywhereHint": "Menyamarkan identitas dan menyembunyikan lokasimu di setiap komunitas, termasuk yang ditambahkan nanti. Selama aktif, sakelar per komunitas tidak dapat membatalkannya."
       },
       "connectionCard": {
         "linkedNames": "NAMA TERTAUT · {count}",
