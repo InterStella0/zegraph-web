@@ -720,7 +720,8 @@ impl PlayerApi{
 
         response!(ok result.result.map(Into::into))
     }
-    /// Chart data for a player's session history on a server. Backed by `PlayerWorker`'s cache.
+    /// A player's hours on a server per UTC day. Sessions crossing midnight are split between the
+    /// days. Backed by `PlayerWorker`'s cache.
     ///
     /// `period` narrows the figures to one UTC calendar year (`YYYY`), month (`YYYY-MM`) or
     /// inclusive range of days (`YYYY-MM-DD..YYYY-MM-DD`); `all` or no value is all-time. A period
