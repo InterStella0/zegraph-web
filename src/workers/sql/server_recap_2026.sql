@@ -158,6 +158,11 @@ map_rows AS MATERIALIZED (
     WHERE m.map NOT IN (SELECT map FROM default_maps)
       AND m.hours >= 0.05
 ),
+-- With over a third of the hours on maps tagged neither casual nor tryhard, rankings by type mean nothing.
+type_tags AS (
+    SELECT COALESCE(SUM(hours) FILTER (WHERE is_casual OR is_tryhard) / NULLIF(SUM(hours), 0), 0) >= 2.0 / 3 AS usable
+    FROM map_rows
+),
 map_types AS (
     SELECT t.kind, m.doc,
            ROW_NUMBER() OVER (PARTITION BY t.kind ORDER BY m.hours DESC, m.map) AS rank
@@ -168,7 +173,7 @@ map_types AS (
         ('mixed', m.is_casual AND m.is_tryhard),
         ('laser', COALESCE(m.has_lasers, FALSE))
     ) AS t(kind, applies)
-    WHERE t.applies
+    WHERE t.applies AND (SELECT usable FROM type_tags)
 ),
 regions AS (
     SELECT region_id, region_name, opens,
@@ -219,6 +224,7 @@ player_type_hours AS (
            COALESCE(SUM(pmh.hours) FILTER (WHERE m.is_casual AND m.is_tryhard), 0) AS mixed
     FROM player_map_hours pmh
     JOIN maps m ON m.map = pmh.map
+    WHERE (SELECT usable FROM type_tags)
     GROUP BY pmh.player_id
 ),
 player_lists AS (
@@ -227,7 +233,7 @@ player_lists AS (
     SELECT CASE WHEN m.is_casual THEN 'casual' ELSE 'tryhard' END, pmh.player_id, SUM(pmh.hours), NULL, NULL
     FROM player_map_hours pmh
     JOIN maps m ON m.map = pmh.map
-    WHERE m.is_casual <> m.is_tryhard
+    WHERE m.is_casual <> m.is_tryhard AND (SELECT usable FROM type_tags)
     GROUP BY 1, 2
     UNION ALL
     SELECT 'newcomers', ph.player_id, ph.hours, ph.first_seen, NULL

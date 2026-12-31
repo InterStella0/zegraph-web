@@ -104,6 +104,7 @@ pub struct RecapTotals {
     pub unflagged_laser_share: f64,
 }
 
+/// All empty when over a third of the map hours are on maps tagged neither casual nor tryhard.
 #[derive(Object, Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct RecapMapTypes {
