@@ -44,11 +44,14 @@ const pagesSelection: Record<'ServerSpecific' | 'Community', readonly PageEntry[
     ]
 } as const
 
+const recapPage: PageLink = {key: 'recap', href: '/servers/:server_id/recap/2026'}
+
 /** The nav entries for a server's pages (or the community pages without one), and how to turn an href into a URL. */
-export function pageLinks(server: Server | null) {
+export function pageLinks(server: Server | null, hasRecap = false) {
     const isServer = server !== null;
+    const pages = pagesSelection[isServer ? 'ServerSpecific' : 'Community'];
     return {
-        pages: pagesSelection[isServer ? 'ServerSpecific' : 'Community'],
+        pages: isServer && hasRecap ? [...pages, recapPage] : pages,
         resolve: (href: string) => isServer ? href.replace(":server_id", server?.gotoLink) : href,
     };
 }
@@ -57,7 +60,7 @@ const underline = 'relative py-2 text-sm font-medium transition-colors duration-
 const activeUnderline = 'text-primary font-semibold after:w-full'
 const inactiveUnderline = 'text-muted-foreground after:w-0 hover:after:w-full'
 
-export default function PagesNavigation({ server }: { server: Server }) {
+export default function PagesNavigation({ server, hasRecap }: { server: Server, hasRecap?: boolean }) {
     const t = useTranslations('nav');
     const currentLocation = usePathname();
     const [pendingLocation, setPendingLocation] = useState<string | null>(null);
@@ -67,7 +70,7 @@ export default function PagesNavigation({ server }: { server: Server }) {
     }, [currentLocation]);
 
     const activePath = pendingLocation ?? currentLocation;
-    const { pages, resolve } = pageLinks(server);
+    const { pages, resolve } = pageLinks(server, hasRecap);
 
     return <>
         {pages.map((page) => {

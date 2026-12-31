@@ -3,12 +3,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Pool, Postgres};
 
 use crate::FastCache;
+use crate::api_models::recaps::ServerRecap;
 use crate::models::admins::DbEvent;
 use crate::models::maps::*;
 use crate::models::players::*;
 use crate::models::servers::*;
 use super::player::run_global_playtime_job;
-use super::{MapData, MapPeriodData, PlayerData, PlayerGlobalData, PlayerPeriodData, PlayerSessionData, Query, QueryPriority, WorkerQ, WorkerQuery};
+use super::{MapData, MapPeriodData, PlayerData, PlayerGlobalData, PlayerPeriodData, PlayerSessionData, Query, QueryPriority, RecapData, WorkerQ, WorkerQuery};
 
 pub const QUEUE_HEAVY: &str = "gfl-ze-watcher:jobs:heavy";
 pub const QUEUE_LIGHT: &str = "gfl-ze-watcher:jobs:light";
@@ -165,6 +166,8 @@ job_registry! {
     PlayerSeen(PlayerSessionData) => Vec<DbPlayerSeen>,
 
     PlayerGlobalSnapshot(PlayerGlobalData) => DbGlobalPlaytimeSnapshot,
+
+    ServerRecap2026(RecapData) => ServerRecap,
 }
 
 #[derive(Debug)]
@@ -276,6 +279,6 @@ mod tests {
             assert!(tags.insert(tag.clone()), "two JobKind variants share the tag {tag}");
         }
 
-        assert_eq!(tags.len(), 42, "all variants must be covered by all_job_kinds()");
+        assert_eq!(tags.len(), 43, "all variants must be covered by all_job_kinds()");
     }
 }

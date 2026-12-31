@@ -28,6 +28,7 @@ use crate::api_models::common::*;
 use crate::api_models::misc::ProviderResponse;
 use crate::api_models::players::{PlayerBrief, PlayerDetailSession, PlayerTableRank, PlayerSeen, SteamProfileBackground, SteamProfileItems};
 use crate::api_models::radars::CountryPlayer;
+use crate::api_models::recaps::{RecapChampion, RecapNewcomer, RecapPlayer};
 use crate::models::players::DbPlayerBrief;
 use crate::models::servers::DbServer;
 use crate::workers::*;
@@ -428,7 +429,16 @@ macro_rules! anon_row {
     )*};
 }
 
-anon_row!(PlayerTableRank => rotate_id, PlayerBrief => rotate_id, PlayerSeen => rotate_id, CountryPlayer => rotate_id, PlayerDetailSession => rotate_session);
+anon_row!(PlayerTableRank => rotate_id, PlayerBrief => rotate_id, PlayerSeen => rotate_id, CountryPlayer => rotate_id, PlayerDetailSession => rotate_session,
+    RecapPlayer => rotate_id, RecapNewcomer => rotate_id, RecapChampion => rotate_id);
+
+impl AnonRow for &mut (dyn AnonRow + Send) {
+    fn row_id(&self) -> &str { (**self).row_id() }
+    fn is_anonymous(&self) -> bool { (**self).is_anonymous() }
+    fn set_anonymous(&mut self, value: bool) { (**self).set_anonymous(value) }
+    fn set_hidden_from_others(&mut self, value: bool) { (**self).set_hidden_from_others(value) }
+    fn mask(&mut self) { (**self).mask() }
+}
 
 #[allow(dead_code)]
 pub struct UserTokenAuthorized{

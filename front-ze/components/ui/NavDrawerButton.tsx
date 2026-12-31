@@ -14,12 +14,12 @@ import {useTranslations} from "next-intl";
 import LanguageToggle from "./LanguageToggle";
 import {DISCORD_URL, REPO_URL} from "./siteLinks";
 
-export default function NavDrawerButton({ server, user }: { server: Server | null, user: SteamProfile | null }) {
+export default function NavDrawerButton({ server, user, hasRecap }: { server: Server | null, user: SteamProfile | null, hasRecap?: boolean }) {
     const t = useTranslations('nav');
     const currentLocation = usePathname();
     const [drawerOpen, setDrawerOpen] = useState(false);
     const router = useRouter();
-    const { pages, resolve } = pageLinks(server)
+    const { pages, resolve } = pageLinks(server, hasRecap)
 
     const handleNavigate = (link: string) => {
         setDrawerOpen(false);

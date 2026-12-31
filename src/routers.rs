@@ -13,6 +13,7 @@ pub mod admin_maps;
 pub mod admin_audit;
 pub mod admin_servers;
 pub mod views;
+pub mod recaps;
 
 use poem_openapi::Tags;
 
@@ -55,6 +56,8 @@ pub enum ApiTags {
     AdminServers,
     /// Player requests to claim a name-tracked profile, and their moderation queue.
     PlayerClaims,
+    /// Yearly recaps, one per server.
+    Recaps,
     /// Page view counters, recorded by the frontend's server.
     Views,
     /// Read-only routes also served as MCP tools at `POST /mcp`, each named by its operation ID.

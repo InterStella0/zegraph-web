@@ -5,4 +5,5 @@ pub mod radars;
 pub mod misc;
 pub mod admins;
 pub mod common;
+pub mod recaps;
 pub mod uri_pattern;

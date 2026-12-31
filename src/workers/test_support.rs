@@ -15,7 +15,7 @@ use crate::{AppData, FastCache};
 use super::map::{MapBasicQuery, MapPeriodQuery, MapWorker};
 use super::player::{PlayerBasicQuery, PlayerGlobalQuery, PlayerPeriodQuery, PlayerSessionQuery, PlayerWorker};
 use crate::core::period::TimePeriod;
-use super::{MapData, MapPeriodData, PlayerData, PlayerGlobalData, PlayerPeriodData, PlayerSessionData, Query};
+use super::{MapData, MapPeriodData, PlayerData, PlayerGlobalData, PlayerPeriodData, PlayerSessionData, Query, RecapData};
 
 const DEAD_POSTGRES: &str = "postgres://test:test@127.0.0.1:1/test";
 const DEAD_REDIS: &str = "redis://127.0.0.1:1/";
@@ -142,11 +142,16 @@ pub fn player_global_data() -> PlayerGlobalData {
     PlayerGlobalData { canonical_id: TEST_PLAYER.to_string() }
 }
 
+pub fn recap_data() -> RecapData {
+    RecapData { server_id: TEST_SERVER.to_string(), closed: true }
+}
+
 pub trait Fixture { fn fixture() -> Self; }
 impl Fixture for PlayerData { fn fixture() -> Self { player_data() } }
 impl Fixture for PlayerPeriodData { fn fixture() -> Self { player_period_data(true) } }
 impl Fixture for PlayerSessionData { fn fixture() -> Self { player_session_data() } }
 impl Fixture for PlayerGlobalData { fn fixture() -> Self { player_global_data() } }
+impl Fixture for RecapData { fn fixture() -> Self { recap_data() } }
 impl Fixture for MapData { fn fixture() -> Self { map_data() } }
 impl Fixture for MapPeriodData { fn fixture() -> Self { map_period_data(true) } }
 

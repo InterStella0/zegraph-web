@@ -95,6 +95,7 @@ export function ParticleCanvas<T extends Particle>({ create, parallax, step, dra
         let particles: T[] = [];
         let animation = 0;
         let lastTime = 0;
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const mouse = { x: 0.5, y: 0.5 };
         const smoothMouse = { x: 0.5, y: 0.5 };
 
@@ -102,6 +103,7 @@ export function ParticleCanvas<T extends Particle>({ create, parallax, step, dra
             canvas.width = window.innerWidth;
             canvas.height = window.innerHeight;
             particles = create(canvas.width, canvas.height);
+            if (still) animation = requestAnimationFrame(render);
         };
 
         const handleMouseMove = (e: MouseEvent) => {
@@ -133,13 +135,13 @@ export function ParticleCanvas<T extends Particle>({ create, parallax, step, dra
                 draw(particle, particle.x + mouseOffsetX * strength, particle.y + mouseOffsetY * strength, frame);
             }
 
-            animation = requestAnimationFrame(render);
+            if (!still) animation = requestAnimationFrame(render);
         };
 
         resizeCanvas();
         window.addEventListener('resize', resizeCanvas);
         window.addEventListener('mousemove', handleMouseMove);
-        animation = requestAnimationFrame(render);
+        if (!still) animation = requestAnimationFrame(render);
 
         return () => {
             window.removeEventListener('resize', resizeCanvas);
