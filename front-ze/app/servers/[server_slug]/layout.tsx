@@ -7,6 +7,7 @@ import 'leaflet/dist/leaflet.css';
 import ResponsiveAppSelector from "./ResponsiveAppSelector";
 import Loading from "./loading.tsx";
 import {getServerSlugOrNotFound} from "./util.ts";
+import {getRecapServerIds} from "lib/recapServers";
 
 export default async function ServerLayout({
     children,
@@ -16,10 +17,12 @@ export default async function ServerLayout({
     params: Promise<{ server_slug: string }>;
 }) {
     const { server_slug } = await params
-    const serverPromise = Promise.resolve(await getServerSlugOrNotFound(server_slug))
+    const server = await getServerSlugOrNotFound(server_slug)
+    const serverPromise = Promise.resolve(server)
+    const hasRecapPromise = getRecapServerIds().then(ids => ids.includes(server.id))
 
     return <ServerDataProvider slugPromise={serverPromise}>
-        <ResponsiveAppSelector serverPromise={serverPromise} user={getServerUser()} discordMembersPromise={getDiscordMembers()} announcementsPromise={getBasicAnnouncements()}>
+        <ResponsiveAppSelector serverPromise={serverPromise} user={getServerUser()} discordMembersPromise={getDiscordMembers()} announcementsPromise={getBasicAnnouncements()} hasRecapPromise={hasRecapPromise}>
             <Suspense fallback={<Loading />}>
                 {children}
             </Suspense>

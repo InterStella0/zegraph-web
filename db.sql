@@ -490,6 +490,15 @@ CREATE TABLE website.special_thanks (
 );
 
 
+CREATE TABLE website.server_recap (
+    server_id    VARCHAR(100) NOT NULL REFERENCES server(server_id) ON DELETE CASCADE,
+    year         SMALLINT NOT NULL,
+    recap        JSONB NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (server_id, year)
+);
+
+
 CREATE TABLE website.discord_guild_stats (
     guild_id     BIGINT PRIMARY KEY,
     member_count INT NOT NULL,

@@ -1,0 +1,143 @@
+[data-recap] {
+    --rc-bg: #ffe3fe;
+    --rc-card: #fff1ff;
+    --rc-line: #f3cbee;
+    --rc-track: #f9daf5;
+    --rc-muted: #734363;
+    --rc-ink: #2a0528;
+    --rc-panel: #2a0528;
+    --rc-panel-ink: #ffebfe;
+    --rc-bar: #2a0528;
+    --rc-hover: #9d174d;
+    --rc-casual: #15803d;
+    --rc-tryhard: #b91c1c;
+    --rc-mixed: #1d4ed8;
+    --rc-laser: #7e22ce;
+    --rc-rose: #be185d;
+    --rc-pink: #ffc4d8;
+    --rc-sand: #ffe3a8;
+    --rc-mint: #b9e6e3;
+    --rc-sky: #bfddf8;
+    --rc-on-tint: #2a0528;
+    --rc-hot: #be185d;
+    --rc-violet: #6b21a8;
+    --muted-foreground: var(--rc-muted);
+    color: var(--rc-ink);
+}
+.dark [data-recap] {
+    --rc-bg: #1a0b1b;
+    --rc-card: #2b142e;
+    --rc-line: #4b2850;
+    --rc-track: #4a2850;
+    --rc-muted: #d8afcf;
+    --rc-ink: #ffebfe;
+    --rc-panel: #740f5d;
+    --rc-bar: #f08cc0;
+    --rc-hover: #ff9adb;
+    --rc-casual: #4ade80;
+    --rc-tryhard: #f87171;
+    --rc-mixed: #7da6ff;
+    --rc-laser: #c084fc;
+    --rc-rose: #f472b6;
+    --rc-pink: #5e1c3c;
+    --rc-sand: #553a0e;
+    --rc-mint: #0f4543;
+    --rc-sky: #1b3659;
+    --rc-on-tint: #fff4fe;
+    --rc-hot: #7f1346;
+    --rc-violet: #43186e;
+}
+.dark .recap-calm {
+    filter: brightness(.6) saturate(1.5);
+}
+body:has([data-recap]) {
+    --background: #ffe3fe;
+}
+.dark body:has([data-recap]) {
+    --background: #1a0b1b;
+}
+
+.recap-page {
+    container-type: inline-size;
+    line-height: 1.5;
+}
+.recap-page h1,
+.recap-page h2 {
+    font-size: clamp(26px, 3cqw, 40px);
+    line-height: 1.15;
+    font-weight: 700;
+    letter-spacing: -.03em;
+    text-wrap: balance;
+}
+.recap-page h3 {
+    font-size: 20px;
+    line-height: 1.3;
+    font-weight: 700;
+}
+.recap-page p {
+    text-wrap: pretty;
+}
+.recap-page a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+.recap-page a.recap-play:focus-visible {
+    border-radius: 999px;
+}
+.recap-page .recap-total {
+    margin: 20px 0 0 -.04em;
+    font-size: min(304px, (100cqw - 40px) / (var(--chars) * .615));
+    line-height: .92;
+    font-weight: 800;
+    letter-spacing: -.055em;
+    white-space: nowrap;
+}
+.recap-page .recap-hero-name {
+    font-size: clamp(34px, 5cqw, 68px);
+    line-height: 1;
+    font-weight: 800;
+    letter-spacing: -.04em;
+}
+.recap-page .recap-player-name {
+    font-size: 40px;
+    line-height: 1.05;
+    font-weight: 800;
+    letter-spacing: -.045em;
+}
+.recap-page h3.recap-kicker {
+    font-size: 17px;
+    font-weight: 600;
+}
+.recap-face {
+    display: block;
+    flex: none;
+    container-type: size;
+}
+.recap-face > * {
+    width: 100% !important;
+    height: 100% !important;
+    border-radius: 12%;
+    object-fit: cover;
+}
+.recap-face [data-slot=avatar-fallback] {
+    border-radius: 0;
+    font-size: 46cqw;
+    line-height: 1;
+    letter-spacing: 0;
+}
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .recap-rise {
+            animation: recap-rise linear both;
+            animation-timeline: view();
+            animation-range: entry 0% entry 60%;
+        }
+    }
+}
+@keyframes recap-rise {
+    from {
+        opacity: 0;
+        translate: 0 80px;
+    }
+}

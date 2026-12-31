@@ -13,16 +13,17 @@ import DiscordButton from "./DiscordButton";
 
 
 export default function WebAppBar(
-    { userPromise, discordMembersPromise, server, setDisplayCommunity }
-    : { server: Server | null, userPromise: Promise<SteamProfile> | null, discordMembersPromise: Promise<number | null>, setDisplayCommunity: Dispatch<boolean> }
+    { userPromise, discordMembersPromise, server, setDisplayCommunity, hasRecapPromise }
+    : { server: Server | null, userPromise: Promise<SteamProfile> | null, discordMembersPromise: Promise<number | null>, setDisplayCommunity: Dispatch<boolean>, hasRecapPromise?: Promise<boolean> }
 ) {
     const user = use(userPromise)
+    const hasRecap = hasRecapPromise ? use(hasRecapPromise) : false
     return (
         <header className="site-header @container sticky top-0 z-50 w-full border-b border-border/40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
             <nav className="container mx-auto flex h-16 max-w-screen-2xl items-center justify-between px-4 sm:px-6 lg:px-8">
                 <div className="flex min-w-0 items-center gap-4">
                     <div className="min-[750px]:hidden">
-                        <NavDrawerButton server={server} user={user} />
+                        <NavDrawerButton server={server} user={user} hasRecap={hasRecap} />
                     </div>
                     {!server && <Link href="/" className="flex-shrink-0">
                         <Logo />
@@ -33,9 +34,9 @@ export default function WebAppBar(
                     </div>
                 </div>
 
-                <div className="hidden min-[750px]:flex flex-1 items-center justify-center px-6">
-                    <div className="flex gap-6">
-                        <PagesNavigation server={server}/>
+                <div className={`hidden min-[750px]:flex flex-1 items-center justify-center ${hasRecap ? 'px-2 @min-[1000px]:px-6' : 'px-6'}`}>
+                    <div className={`flex ${hasRecap ? 'gap-2.5 @min-[880px]:whitespace-nowrap @min-[1000px]:gap-6' : 'gap-6'}`}>
+                        <PagesNavigation server={server} hasRecap={hasRecap} />
                     </div>
                 </div>
 

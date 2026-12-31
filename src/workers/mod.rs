@@ -24,7 +24,8 @@ macro_rules! worker_query {
             }
             #[allow(unused_variables)]
             fn cache_key_pattern(&$s) -> String { let $ctx = &$s.context; $key }
-            fn ttl(&$s) -> u64 { $ttl }
+            #[allow(unused_variables)]
+            fn ttl(&$s) -> u64 { let $ctx = &$s.context; $ttl }
             fn priority(&$s) -> $crate::workers::QueryPriority { $prio }
             fn job_kind(&$s) -> $crate::workers::JobKind { $crate::workers::JobKind::$kind($s.context.data.clone()) }
         }
@@ -42,6 +43,7 @@ pub mod consumer;
 pub mod job;
 pub mod map;
 pub mod player;
+pub mod recap;
 #[cfg(test)]
 pub mod test_support;
 pub use map::MapWorker;
@@ -476,6 +478,12 @@ pub struct MapPeriodData{
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlayerGlobalData{
     pub canonical_id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RecapData{
+    pub server_id: String,
+    pub closed: bool,
 }
 
 #[derive(Debug)]

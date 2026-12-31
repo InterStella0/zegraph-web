@@ -52,6 +52,7 @@ use crate::routers::admin_maps::AdminMapsApi;
 use crate::routers::admin_audit::AdminAuditApi;
 use crate::routers::admin_servers::AdminServersApi;
 use crate::routers::views::ViewsApi;
+use crate::routers::recaps::RecapApi;
 use crate::mcp::McpEndpoint;
 
 #[derive(Clone)]
@@ -141,6 +142,7 @@ fn build_api_service() -> OpenApiService<impl poem_openapi::OpenApi, ()> {
         AdminAuditApi,
         AdminServersApi,
         ViewsApi,
+        RecapApi,
     );
     OpenApiService::new(apis, "ZE Graph API", "1.0.2")
         .description(
