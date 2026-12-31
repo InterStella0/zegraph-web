@@ -1029,7 +1029,7 @@ impl MapApi{
             update_online_brief(&pool, cache, &server.server_id, &mut players).await;
         }
         let anonymizer = BriefAnonymizer::new(app, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-        anonymizer.apply(app, &mut players).await;
+        or_ise!(anonymizer.apply(app, &mut players).await);
         response!(ok players)
     }
     /// Geographic (continent-level) player distribution during a single map-play session.
@@ -1384,9 +1384,9 @@ impl MapApi{
             let mut players: Vec<PlayerBrief> = rows.iter_into();
             let anonymizer = BriefAnonymizer::new(app, &server_id, user_token.as_ref().map(|t| t.id)).await;
             if player_name.is_some() {
-                anonymizer.retain_visible(app, &mut players).await;
+                or_ise!(anonymizer.retain_visible(app, &mut players).await);
             } else {
-                anonymizer.apply(app, &mut players).await;
+                or_ise!(anonymizer.apply(app, &mut players).await);
             }
             let total_players = players.len() as i64;
             let players = players.into_iter()
@@ -1533,9 +1533,9 @@ impl MapApi{
             update_online_brief(pool, &app.cache, &server_id, &mut players).await;
         }
         if player_name.is_some() {
-            anonymizer.retain_visible(app, &mut players).await;
+            or_ise!(anonymizer.retain_visible(app, &mut players).await);
         } else {
-            anonymizer.apply(app, &mut players).await;
+            or_ise!(anonymizer.apply(app, &mut players).await);
         }
         let value = BriefPlayers {
             total_players: total_player_count,

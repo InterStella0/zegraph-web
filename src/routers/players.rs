@@ -245,7 +245,9 @@ async fn visible_country(app: &AppData, player_id: &str, viewer_id: Option<i64>)
 /// Profile pictures are not tied to a community, so anyone anonymized in any community gets none,
 /// except for superusers and the player themself.
 async fn hidden_pfp_ids(app: &AppData, viewer_id: Option<i64>, ids: &[String]) -> HashSet<String> {
-    let anonymized = anonymized_player_ids(app, None, ids).await;
+    let Ok(anonymized) = anonymized_player_ids(app, None, ids).await else {
+        return ids.iter().cloned().collect();
+    };
     if anonymized.is_empty() {
         return anonymized;
     }
@@ -613,9 +615,9 @@ impl PlayerApi{
         let mut value: Vec<PlayerTableRank> = resulted.iter_into();
         let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_id).await;
         if is_searching {
-            anonymizer.retain_visible(data.0, &mut value).await;
+            or_ise!(anonymizer.retain_visible(data.0, &mut value).await);
         } else {
-            anonymizer.apply(data.0, &mut value).await;
+            or_ise!(anonymizer.apply(data.0, &mut value).await);
         }
 
         response!(ok PlayersTableRanked {
@@ -687,7 +689,7 @@ impl PlayerApi{
 
         let mut players: Vec<PlayerDetailSession> = rows.result.iter_into();
         let anonymizer = BriefAnonymizer::new(app, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-        anonymizer.apply(app, &mut players).await;
+        or_ise!(anonymizer.apply(app, &mut players).await);
         response!(ok players)
     }
     /// A player's most recent session on a server, or null if they have none there. Cached for 2 minutes.
@@ -1186,7 +1188,7 @@ impl PlayerApi{
             Err(e) => return handle_worker_player_result(Err(e)),
         };
         let anonymizer = BriefAnonymizer::new(app, &server_id, Some(user_token.user_id())).await;
-        anonymizer.apply(app, &mut rows).await;
+        or_ise!(anonymizer.apply(app, &mut rows).await);
         response!(ok rows)
     }
     /// Who a player has played with on a server: the players who spent the most time on the
@@ -1231,9 +1233,9 @@ impl PlayerApi{
         };
         let anonymizer = BriefAnonymizer::new(app, &server_id, Some(user_token.user_id())).await;
         if q.as_deref().is_some_and(|q| !q.trim().is_empty()) {
-            anonymizer.retain_visible(app, &mut result.rows).await;
+            or_ise!(anonymizer.retain_visible(app, &mut result.rows).await);
         } else {
-            anonymizer.apply(app, &mut result.rows).await;
+            or_ise!(anonymizer.apply(app, &mut result.rows).await);
         }
         response!(ok result)
     }

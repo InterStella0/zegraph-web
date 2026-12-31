@@ -229,11 +229,15 @@ pub async fn check_superuser_or_map_manager(app: &AppData, user_id: i64) -> bool
     check_superuser(app, user_id).await || check_map_manager(app, user_id).await
 }
 
+/// Fails closed: an unreadable answer counts as anonymized. Use [`player_activity_anonymized`]
+/// where the caller can answer with an error instead.
 pub async fn is_player_activity_anonymized(app: &AppData, server_id: &str, player_id: &str) -> bool {
-    let community_id = match server_community_id(app, server_id).await {
-        Ok(Some(community_id)) => community_id,
-        Ok(None) => return false,
-        Err(_) => return true,
+    player_activity_anonymized(app, server_id, player_id).await.unwrap_or(true)
+}
+
+pub async fn player_activity_anonymized(app: &AppData, server_id: &str, player_id: &str) -> Result<bool, sqlx::Error> {
+    let Some(community_id) = server_community_id(app, server_id).await? else {
+        return Ok(false);
     };
 
     let func = || async {
@@ -245,21 +249,22 @@ pub async fn is_player_activity_anonymized(app: &AppData, server_id: &str, playe
     cached_response(&key, &app.cache, 15, func)
         .await
         .map(|result| result.result)
-        .unwrap_or(true)
 }
 
 /// Which players among `player_ids` are anonymized, read live (never from a cache or the
-/// `server_player_names` view). `server_id: None` means anonymized in any community. Fails closed:
-/// on a database error every id is reported anonymized.
+/// `server_player_names` view). `server_id: None` means anonymized in any community.
+///
+/// Callers must not answer with unmasked rows on an error. Returning the error (a 500) is better
+/// than masking everyone: a masked 200 looks normal, so nginx and Next cache it for everybody.
 pub async fn anonymized_player_ids(
     app: &AppData,
     server_id: Option<&str>,
     player_ids: &[String],
-) -> HashSet<String> {
+) -> Result<HashSet<String>, sqlx::Error> {
     if player_ids.is_empty() {
-        return HashSet::new();
+        return Ok(HashSet::new());
     }
-    let result = sqlx::query_scalar!(
+    sqlx::query_scalar!(
         r#"SELECT t.player_id AS "player_id!"
            FROM unnest($1::TEXT[]) AS t(player_id)
            WHERE CASE WHEN $2::TEXT IS NULL
@@ -270,14 +275,9 @@ pub async fn anonymized_player_ids(
         server_id,
     )
     .fetch_all(&*app.pool)
-    .await;
-    match result {
-        Ok(rows) => rows.into_iter().collect(),
-        Err(e) => {
-            tracing::error!("Anonymization lookup failed, masking every row: {e}");
-            player_ids.iter().cloned().collect()
-        }
-    }
+    .await
+    .map(|rows| rows.into_iter().collect())
+    .inspect_err(|e| tracing::error!("Anonymization lookup failed: {e}"))
 }
 
 pub struct BriefAnonymizer {
@@ -315,9 +315,11 @@ impl BriefAnonymizer {
         self.viewer_player_ids.iter().cloned().collect()
     }
 
+    /// Fails closed: false when anonymization cannot be read.
     pub async fn can_see(&self, app: &AppData, player_id: &str) -> bool {
         self.reveal(player_id)
-            || anonymized_player_ids(app, self.server_id.as_deref(), &[player_id.to_string()]).await.is_empty()
+            || anonymized_player_ids(app, self.server_id.as_deref(), &[player_id.to_string()]).await
+                .is_ok_and(|hidden| hidden.is_empty())
     }
 
     fn reveal(&self, player_id: &str) -> bool {
@@ -326,25 +328,28 @@ impl BriefAnonymizer {
 
     /// Re-reads every row's anonymization live, so a stale flag from a cache or materialized view
     /// can never unmask anyone, then masks what this viewer may not see.
-    pub async fn apply<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) {
-        self.refresh(app, rows).await;
+    pub async fn apply<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) -> Result<(), sqlx::Error> {
+        self.refresh(app, rows).await?;
         self.apply_flags(rows);
+        Ok(())
     }
 
     /// Like [`Self::apply`], but drops hidden rows instead of masking them. Use it wherever the
     /// rows were picked by a name or id search, since a masked hit still confirms a match.
-    pub async fn retain_visible<T: AnonRow>(&self, app: &AppData, rows: &mut Vec<T>) {
-        self.refresh(app, rows).await;
+    pub async fn retain_visible<T: AnonRow>(&self, app: &AppData, rows: &mut Vec<T>) -> Result<(), sqlx::Error> {
+        self.refresh(app, rows).await?;
         self.retain_flags(rows);
+        Ok(())
     }
 
-    async fn refresh<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) {
+    async fn refresh<T: AnonRow>(&self, app: &AppData, rows: &mut [T]) -> Result<(), sqlx::Error> {
         let ids: Vec<String> = rows.iter().map(|row| row.row_id().to_string()).collect();
-        let anonymized = anonymized_player_ids(app, self.server_id.as_deref(), &ids).await;
+        let anonymized = anonymized_player_ids(app, self.server_id.as_deref(), &ids).await?;
         for row in rows.iter_mut() {
             let hidden = anonymized.contains(row.row_id());
             row.set_anonymous(hidden);
         }
+        Ok(())
     }
 
     fn apply_flags<T: AnonRow>(&self, rows: &mut [T]) {
@@ -449,7 +454,11 @@ impl<'a> FromRequest<'a> for OptionalAnonymousTokenBearer {
             .ok_or_else(|| poem::Error::from_string("Missing AppData", StatusCode::INTERNAL_SERVER_ERROR))?;
 
         let Some(user_token) = auth.and_then(|bearer| parse_user_from_token(&bearer.token)) else {
-            if is_player_activity_anonymized(data, server_id, player_id).await {
+            let anonymized = player_activity_anonymized(data, server_id, player_id).await.map_err(|e| {
+                tracing::error!("Anonymization check failed for {player_id} on {server_id}: {e}");
+                poem::Error::from_string("Something went wrong", StatusCode::INTERNAL_SERVER_ERROR)
+            })?;
+            if anonymized {
                 return Err(poem::Error::from_string("Access forbidden", StatusCode::FORBIDDEN));
             }
             return Ok(Self(None));
@@ -1389,6 +1398,19 @@ mod anonymizer_tests {
         assert!(rows[0].hidden_from_others, "but it is still hidden from the public");
         assert!(!rows[1].is_anonymous);
         assert!(!rows[1].hidden_from_others);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_lookup_is_an_error_not_a_masked_page() {
+        let app = crate::workers::test_support::fake_app_data();
+        let mut rows = vec![session("111", "RealName", false)];
+
+        let result = anonymizer(false, &[]).apply(&app, &mut rows).await;
+
+        assert!(
+            result.is_err(),
+            "a masked 200 gets cached by nginx and Next, so a failed lookup must surface as an error"
+        );
     }
 
     #[test]
