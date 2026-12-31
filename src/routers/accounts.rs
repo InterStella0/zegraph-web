@@ -1352,7 +1352,7 @@ impl AccountsApi {
     }
 
     /// A player's playtime by day, summed across every server they've played on, with each day split
-    /// by community.
+    /// by community. Sessions crossing UTC midnight are split between the days.
     ///
     /// `player_id` may be `"me"` or a numeric Steam ID. Communities where the target anonymized
     /// themselves are excluded for viewers without permission for those communities.
@@ -1375,13 +1375,22 @@ impl AccountsApi {
                 SELECT player_id FROM player WHERE player_id = $1 OR associated_player_id = $1
             )
             SELECT
-                DATE_TRUNC('day', pss.started_at) AS bucket_time,
+                d.day AS bucket_time,
                 s.community_id::text AS \"community_id!\",
-                SUM(EXTRACT(EPOCH FROM (pss.ended_at - pss.started_at)))::float8 AS seconds
+                SUM(EXTRACT(EPOCH FROM (
+                    LEAST(pss.ended_at, d.day + INTERVAL '24 hours') - GREATEST(pss.started_at, d.day)
+                )))::float8 AS seconds
             FROM player_server_session pss
             JOIN user_players up ON up.player_id = pss.player_id
             JOIN server s ON s.server_id = pss.server_id
+            CROSS JOIN LATERAL generate_series(
+                DATE_TRUNC('day', pss.started_at AT TIME ZONE 'UTC'),
+                DATE_TRUNC('day', pss.ended_at AT TIME ZONE 'UTC'),
+                INTERVAL '1 day'
+            ) AS g(utc_day)
+            CROSS JOIN LATERAL (SELECT g.utc_day AT TIME ZONE 'UTC' AS day) d
             WHERE s.community_id IS NOT NULL AND NOT (s.community_id = ANY($2))
+              AND pss.ended_at > d.day
             GROUP BY bucket_time, s.community_id
             ORDER BY bucket_time",
             scope.canonical_id,

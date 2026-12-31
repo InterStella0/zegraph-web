@@ -233,7 +233,7 @@ fn event_player(event: &NewRowEvent) -> Option<(Option<String>, String)> {
 async fn event_player_hidden(app: &AppData, server_id: Option<&str>, player_id: &str) -> bool {
     match server_id {
         Some(server_id) => is_player_activity_anonymized(app, server_id, player_id).await,
-        None => !anonymized_player_ids(app, None, &[player_id.to_string()]).await.is_empty(),
+        None => anonymized_player_ids(app, None, &[player_id.to_string()]).await.map_or(true, |hidden| !hidden.is_empty()),
     }
 }
 

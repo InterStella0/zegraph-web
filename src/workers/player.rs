@@ -66,15 +66,22 @@ impl<T> PlayerPeriodQuery<T> {
 
 worker_query! {
     PlayerBasicQuery<Vec<DbPlayerSessionTime>> => PlayerSessionTime, 60 * DAY, Light,
-    |self, ctx| format!("player-session:{}:{}:{{session}}", ctx.data.server_id, ctx.data.player_id), {
+    |self, ctx| format!("player-session-v2:{}:{}:{{session}}", ctx.data.server_id, ctx.data.player_id), {
         sqlx::query_as!(DbPlayerSessionTime, "
             SELECT
-                DATE_TRUNC('day', started_at) AS bucket_time,
+                d.day AS bucket_time,
                 ROUND((
-                    SUM(EXTRACT(EPOCH FROM (ended_at - started_at))) / 3600
+                    SUM(EXTRACT(EPOCH FROM (LEAST(ended_at, d.day + INTERVAL '24 hours') - GREATEST(started_at, d.day)))) / 3600
                 )::numeric, 2)::double precision AS hour_duration
             FROM public.player_server_session
+            CROSS JOIN LATERAL generate_series(
+                DATE_TRUNC('day', started_at AT TIME ZONE 'UTC'),
+                DATE_TRUNC('day', ended_at AT TIME ZONE 'UTC'),
+                INTERVAL '1 day'
+            ) AS g(utc_day)
+            CROSS JOIN LATERAL (SELECT g.utc_day AT TIME ZONE 'UTC' AS day) d
             WHERE player_id = $1 AND server_id = $2
+              AND ended_at > d.day
             GROUP BY bucket_time
             ORDER BY bucket_time;
         ", ctx.data.player_id, ctx.data.server_id).fetch_all(&*ctx.pool).await
@@ -1107,17 +1114,28 @@ worker_query! {
 }
 
 worker_query! {
-    PlayerPeriodQuery<Vec<DbPlayerSessionTime>> => PlayerPeriodSessionTime, period "session", Light, |self, ctx| {
+    PlayerPeriodQuery<Vec<DbPlayerSessionTime>> => PlayerPeriodSessionTime, period "session-v2", Light, |self, ctx| {
         let (start, end) = self.bounds();
         sqlx::query_as!(DbPlayerSessionTime, "
+            WITH bounded AS (
+                SELECT GREATEST(started_at, $3) AS started_at, LEAST(ended_at, $4) AS ended_at
+                FROM public.player_server_session
+                WHERE player_id = $1 AND server_id = $2
+                  AND started_at < $4 AND ended_at > $3
+            )
             SELECT
-                DATE_TRUNC('day', GREATEST(started_at, $3), 'UTC') AS bucket_time,
+                d.day AS bucket_time,
                 ROUND((
-                    SUM(EXTRACT(EPOCH FROM (LEAST(ended_at, $4) - GREATEST(started_at, $3)))) / 3600
+                    SUM(EXTRACT(EPOCH FROM (LEAST(ended_at, d.day + INTERVAL '24 hours') - GREATEST(started_at, d.day)))) / 3600
                 )::numeric, 2)::double precision AS hour_duration
-            FROM public.player_server_session
-            WHERE player_id = $1 AND server_id = $2
-              AND started_at < $4 AND ended_at > $3
+            FROM bounded
+            CROSS JOIN LATERAL generate_series(
+                DATE_TRUNC('day', started_at AT TIME ZONE 'UTC'),
+                DATE_TRUNC('day', ended_at AT TIME ZONE 'UTC'),
+                INTERVAL '1 day'
+            ) AS g(utc_day)
+            CROSS JOIN LATERAL (SELECT g.utc_day AT TIME ZONE 'UTC' AS day) d
+            WHERE ended_at > d.day
             GROUP BY bucket_time
             ORDER BY bucket_time;
         ", ctx.data.player_id, ctx.data.server_id, start, end).fetch_all(&*ctx.pool).await
@@ -2119,7 +2137,7 @@ mod tests {
     async fn player_query_metadata_matches_its_type() {
         assert_session_scoped!(
             player_query::<Vec<DbPlayerSessionTime>>(),
-            "player-session", QueryPriority::Light, JobKind::PlayerSessionTime(_)
+            "player-session-v2", QueryPriority::Light, JobKind::PlayerSessionTime(_)
         );
         assert_session_scoped!(
             player_query::<Vec<DbPlayerMapPlayed>>(),
@@ -2228,7 +2246,7 @@ mod tests {
     async fn period_query_metadata_matches_its_type() {
         assert_period_scoped!(MapPlayed, "player-period-map-played", QueryPriority::Heavy, JobKind::PlayerPeriodMapPlayed(_));
         assert_period_scoped!(DbPlayerDetail, "player-period-detail", QueryPriority::Heavy, JobKind::PlayerPeriodDetail(_));
-        assert_period_scoped!(SessionTime, "player-period-session", QueryPriority::Light, JobKind::PlayerPeriodSessionTime(_));
+        assert_period_scoped!(SessionTime, "player-period-session-v2", QueryPriority::Light, JobKind::PlayerPeriodSessionTime(_));
         assert_period_scoped!(HourCount, "player-period-hour-day", QueryPriority::Light, JobKind::PlayerPeriodHourCount(_));
         assert_period_scoped!(OnlineHeatmap, "player-period-online-heatmap", QueryPriority::Light, JobKind::PlayerPeriodOnlineHeatmap(_));
         assert_period_scoped!(RegionTime, "player-period-region", QueryPriority::Light, JobKind::PlayerPeriodRegionTime(_));
@@ -2257,7 +2275,7 @@ mod tests {
     async fn a_closed_range_is_cached_for_an_hour_and_light_only_when_short() {
         assert_range_scoped!(MapPlayed, "player-period-map-played", QueryPriority::Heavy);
         assert_range_scoped!(DbPlayerDetail, "player-period-detail", QueryPriority::Heavy);
-        assert_range_scoped!(SessionTime, "player-period-session", QueryPriority::Light);
+        assert_range_scoped!(SessionTime, "player-period-session-v2", QueryPriority::Light);
         assert_range_scoped!(HourCount, "player-period-hour-day", QueryPriority::Light);
         assert_range_scoped!(OnlineHeatmap, "player-period-online-heatmap", QueryPriority::Light);
         assert_range_scoped!(RegionTime, "player-period-region", QueryPriority::Light);

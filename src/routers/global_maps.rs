@@ -418,9 +418,9 @@ impl GlobalMapApi {
 
         let mut players: Vec<PlayerBrief> = rows.iter_into();
         if player_name.is_some() {
-            anonymizer.retain_visible(app, &mut players).await;
+            or_ise!(anonymizer.retain_visible(app, &mut players).await);
         } else {
-            anonymizer.apply(app, &mut players).await;
+            or_ise!(anonymizer.apply(app, &mut players).await);
         }
         response!(ok BriefPlayers { total_players, players })
     }

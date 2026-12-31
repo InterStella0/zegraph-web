@@ -4,7 +4,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use poem::web::Data;
 use poem_openapi::{Enum, OpenApi};
 use poem_openapi::param::Query;
-use crate::{response, AppData};
+use crate::{or_ise, response, AppData};
 use crate::api_models::common::*;
 use crate::api_models::radars::*;
 use crate::core::utils::*;
@@ -471,7 +471,7 @@ async fn country_players(app: &AppData, server_id: &str, user_id: Option<i64>, r
     let total_player_count = player.total_player_count.unwrap_or_default();
     let anonymizer = BriefAnonymizer::new(app, server_id, user_id).await;
     let mut players_out: Vec<CountryPlayer> = rows.iter_into();
-    anonymizer.apply(app, &mut players_out).await;
+    or_ise!(anonymizer.apply(app, &mut players_out).await);
     response!(ok CountryPlayers{
         geojson: country_geometry.geometry.unwrap_or(String::from("{}")),
         count: total_player_count,

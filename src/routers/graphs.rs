@@ -631,7 +631,7 @@ impl GraphApi {
 		}
 
 		let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-		anonymizer.apply(data.0, &mut briefs).await;
+		or_ise!(anonymizer.apply(data.0, &mut briefs).await);
 
 		let value = BriefPlayers {
 			total_players: total_player_count,
@@ -751,7 +751,7 @@ impl GraphApi {
 		let mut players: Vec<PlayerBrief> = rows.iter_into();
 		update_online_brief(&pool, &data.cache, &server.server_id, &mut players).await;
 		let anonymizer = BriefAnonymizer::new(data.0, &server.server_id, user_token.as_ref().map(|t| t.id)).await;
-		anonymizer.apply(data.0, &mut players).await;
+		or_ise!(anonymizer.apply(data.0, &mut players).await);
 		let value = BriefPlayers {
 			total_players: total_player_count,
 			players
