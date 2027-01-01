@@ -3,6 +3,9 @@ import type {LatLngTuple} from "leaflet";
 const RAD = Math.PI / 180;
 const DEG = 180 / Math.PI;
 const MERCATOR_MAX_LAT = 85.0511;
+
+export const clampToMercator = (lat: number) => Math.max(-MERCATOR_MAX_LAT, Math.min(MERCATOR_MAX_LAT, lat));
+
 const WORLD_COPIES = [-720, -360, 0, 360, 720];
 
 export const TWILIGHT_ALTITUDES = [0, -6, -12, -18];
@@ -41,7 +44,7 @@ function capBoundary(centerLat: number, centerLng: number, radius: number, sampl
         );
         const unwrapped = i === 0 ? lng * DEG : previousLng + wrapLongitude(lng * DEG - previousLng);
         previousLng = unwrapped;
-        points.push([lat * DEG, unwrapped]);
+        points.push([clampToMercator(lat * DEG), unwrapped]);
     }
     return points;
 }

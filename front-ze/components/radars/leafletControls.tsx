@@ -1,5 +1,5 @@
 import L, {type ControlPosition} from "leaflet";
-import {type ReactNode, useEffect, useRef} from "react";
+import {type ReactNode, useEffect, useLayoutEffect, useRef} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {useMap} from "react-leaflet";
 import {NextIntlClientProvider, useLocale, useMessages, useTimeZone, useTranslations} from "next-intl";
@@ -81,11 +81,28 @@ export function MapResizeHandler() {
     return null;
 }
 
+/** The whole zoom level whose world best matches the map's width without leaving gaps above and below. */
+function resetToWorld(map: L.Map, options?: L.ZoomPanOptions) {
+    const { x, y } = map.getSize();
+    const zoom = Math.max(Math.round(Math.log2(x / 256)), Math.ceil(Math.log2(y / 256)), map.getMinZoom());
+    map.setView([0, 0], zoom, options);
+}
+
+export function InitialWorldView() {
+    const map = useMap();
+    // A layout effect runs before the layers are added, so they only load at the final zoom.
+    useLayoutEffect(() => {
+        map.invalidateSize({ animate: false });
+        resetToWorld(map, { animate: false });
+    }, [map]);
+    return null;
+}
+
 export function HomeButton({ position = 'topleft' }: { position?: ControlPosition }) {
     const t = useTranslations('radar');
     const map = useMap();
     useReactControl(
-        <ControlButton title={t('resetView')} path="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" onClick={() => map.setView([0, 0], 2)} />,
+        <ControlButton title={t('resetView')} path="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" onClick={() => resetToWorld(map)} />,
         position, 'leaflet-bar bg-background overflow-hidden',
     );
     return null;

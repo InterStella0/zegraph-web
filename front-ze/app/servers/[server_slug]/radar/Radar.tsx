@@ -54,7 +54,7 @@ export default function Radar(): ReactElement {
             )}
         >
             <TemporalContext value={{ data: temporal, set: setTemporal }}>
-                <RadarMapContainer zoom={2} height="100%">
+                <RadarMapContainer minZoom={2} height="100%">
                     {!isMobile && <InfoMessage />}
                     <ThemedZoomControl position={controlPosition} />
                     <HomeButton position={controlPosition} />

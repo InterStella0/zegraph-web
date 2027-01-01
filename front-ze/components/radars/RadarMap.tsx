@@ -4,7 +4,7 @@ import { useServerData } from "../../app/servers/[server_slug]/ServerDataProvide
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
 import { LayersControl, MapContainer, TileLayer } from "react-leaflet";
-import { HomeButton, MapResizeHandler, ThemedZoomControl } from "components/radars/leafletControls";
+import { HomeButton, InitialWorldView, MapResizeHandler, ThemedZoomControl } from "components/radars/leafletControls";
 import NonTiledWMSLayer from "components/radars/NonTiledWMSLayer";
 import { DARK_BASEMAP, LIGHT_BASEMAP, playerWMS, wmsTimeRange } from "components/radars/RadarPreview.tsx";
 import { Button } from "components/ui/button";
@@ -13,27 +13,36 @@ import L from 'leaflet';
 import NightShadingLayer from "components/radars/NightShadingLayer.tsx";
 import type { Dayjs } from "lib/dayjs";
 
-const WORLD_BOUNDS = L.latLngBounds(L.latLng(-90, -180), L.latLng(90, 180));
+/** How far past each edge of the world the map can be dragged, as a fraction of the world's width. */
+const EDGE_BUFFER = 0.25;
+const { SphericalMercator } = L.Projection;
+const MAX_LATITUDE = SphericalMercator.unproject(L.point(0, SphericalMercator.bounds.max.y * (1 + 2 * EDGE_BUFFER))).lat;
+const MAX_LONGITUDE = 180 * (1 + 2 * EDGE_BUFFER);
+const PAN_BOUNDS = L.latLngBounds([-MAX_LATITUDE, -MAX_LONGITUDE], [MAX_LATITUDE, MAX_LONGITUDE]);
+// Leaflet clamps latitudes to the top of the tiles, which would also stop maxBounds there.
+const BUFFERED_CRS = L.extend({}, L.CRS.EPSG3857, { projection: { ...SphericalMercator, MAX_LATITUDE } });
 
 export const midpoint = (start: Dayjs, end: Dayjs) => start.add(end.diff(start) / 2, 'millisecond');
 
-export function RadarMapContainer({ zoom, height, children }: { zoom: number, height: string, children: ReactNode }) {
+export function RadarMapContainer({ minZoom, height, children }: { minZoom: number, height: string, children: ReactNode }) {
     return (
         <MapContainer
             // @ts-ignore react-leaflet prop types clash with this @types/react version
             center={[0, 0]}
-            zoom={zoom}
-            minZoom={zoom}
-            style={{ height, width: '100%', cursor: 'default' }}
+            crs={BUFFERED_CRS}
+            zoom={minZoom}
+            minZoom={minZoom}
+            style={{ height, width: '100%', cursor: 'default', background: 'transparent' }}
             zoomControl={false}
             zoomAnimation={true}
             zoomAnimationThreshold={8}
             fadeAnimation={true}
             zoomDelta={0.25}
-            maxBounds={WORLD_BOUNDS}
+            maxBounds={PAN_BOUNDS}
             maxBoundsViscosity={.5}
             wheelPxPerZoomLevel={300}
         >
+            <InitialWorldView />
             <MapResizeHandler />
             {children}
         </MapContainer>
@@ -113,7 +122,7 @@ export default function RadarMap({ dateDisplay, height, fullscreen = false }) {
                     </div>
                 </div>
             )}
-            <RadarMapContainer key={server.id} zoom={fullscreen ? 2 : 1} height={height}>
+            <RadarMapContainer key={server.id} minZoom={fullscreen ? 2 : 1} height={height}>
                 {fullscreen && <>
                     <ThemedZoomControl />
                     <HomeButton />
