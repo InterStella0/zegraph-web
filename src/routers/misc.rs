@@ -871,6 +871,12 @@ impl MiscApi {
                 Some((base, _)) => base.to_string(),
                 None => url,
             }
+        } else if game_type.starts_with(SCREENSHOT_IMAGE_SOURCE) {
+            let map_name = filename.strip_suffix(".jpg").unwrap_or(filename);
+            get_screenshot_images(&app.pool, &app.cache).await
+                .url_for_source(map_name, game_type)
+                .ok_or_else(|| ThumbnailError::FetchUrlError(format!("No screenshot for {map_name}")))?
+                .to_string()
         } else {
             format!("{BASE_URL}/{game_type}/{filename}")
         };
@@ -931,7 +937,8 @@ impl MiscApi {
         self.generate_thumbnail(app, thumbnail_type, &filename).await
     }
     /// Fetch (or generate and cache) a resized map thumbnail. `filename` is `<source>--<map>.jpg`,
-    /// where the source is a Vauff game key or `workshop` for the map's Steam Workshop preview.
+    /// where the source is a Vauff game key, `workshop` for the map's Steam Workshop preview or
+    /// `shot-<game>-<version>` for our own screenshot.
     #[oai(path = "/thumbnails/:thumbnail_type/:filename", method = "get")]
     async fn get_thumbnail(&self, Data(app): Data<&AppData>, thumbnail_type: Path<ThumbnailType>, filename: Path<String>) -> JpegResponse {
         match self.get_map_thumbnail(app, &thumbnail_type.0, &filename).await {

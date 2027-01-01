@@ -976,6 +976,14 @@ CREATE TABLE map_metadata(
     resolved_workshop_id BIGINT
 );
 
+CREATE TABLE map_image(
+    map VARCHAR(100) NOT NULL,
+    game VARCHAR(15) NOT NULL,
+    image_url TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (map, game)
+);
+
 CREATE TABLE server_player_counts (
     server_id VARCHAR(100),
     bucket_time TIMESTAMP WITH TIME ZONE,

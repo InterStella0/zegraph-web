@@ -194,7 +194,7 @@ export default function PlayTimeHeatmap({
                 })}
             </ScreenReaderOnly>
             <div
-                className="flex justify-center md:justify-center sm:justify-end xs:justify-end items-center"
+                className="pb-5 flex justify-center md:justify-center sm:justify-end xs:justify-end items-center"
                 role="img"
                 aria-label={t('matrixAriaLabel', {groupBy})}
                 aria-describedby="matrix-heatmap-summary"
