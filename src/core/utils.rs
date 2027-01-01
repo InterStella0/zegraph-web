@@ -1106,6 +1106,50 @@ impl MapImage {
     pub fn workshop(map_name: &str, game_type: &str) -> Self {
         MapImage::new(map_name, game_type, WORKSHOP_IMAGE_SOURCE)
     }
+    pub fn screenshot(map_name: &str, game_type: &str, image_url: &str) -> Self {
+        MapImage::new(map_name, game_type, &screenshot_source(game_type, image_url))
+    }
+}
+
+pub const SCREENSHOT_IMAGE_SOURCE: &str = "shot-";
+
+fn screenshot_source(game_type: &str, image_url: &str) -> String {
+    let version = sha256::digest(image_url);
+    format!("{SCREENSHOT_IMAGE_SOURCE}{game_type}-{}", &version[..8])
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct ScreenshotImages(HashMap<String, HashMap<String, String>>);
+
+impl ScreenshotImages {
+    pub fn find(&self, map_name: &str, game_type: &str) -> Option<MapImage> {
+        let url = self.0.get(game_type)?.get(map_name)?;
+        Some(MapImage::screenshot(map_name, game_type, url))
+    }
+    pub fn url_for_source(&self, map_name: &str, source: &str) -> Option<&str> {
+        self.0.iter().find_map(|(game, maps)| {
+            let url = maps.get(map_name)?;
+            (screenshot_source(game, url) == source).then_some(url.as_str())
+        })
+    }
+}
+
+pub async fn get_screenshot_images(pool: &sqlx::Pool<Postgres>, cache: &FastCache) -> ScreenshotImages {
+    let func = || async {
+        let rows = sqlx::query!("SELECT map, game, image_url FROM map_image").fetch_all(pool).await?;
+        let mut images = ScreenshotImages::default();
+        for row in rows {
+            images.0.entry(row.game).or_default().insert(row.map, row.image_url);
+        }
+        Ok::<_, sqlx::Error>(images)
+    };
+    match cached_response("map_screenshot_images", cache, HOUR, func).await {
+        Ok(r) => r.result,
+        Err(e) => {
+            tracing::error!("Fetching map screenshots results in an error {e}");
+            ScreenshotImages::default()
+        }
+    }
 }
 
 /// Workshop preview URLs the scraper stored in `map_metadata.image_url`, keyed by exact map name.
@@ -1294,7 +1338,36 @@ mod cached_result_tests {
 
 #[cfg(test)]
 mod map_image_tests {
-    use super::MapImage;
+    use super::{MapImage, ScreenshotImages};
+    use std::collections::HashMap;
+
+    fn screenshots(url: &str) -> ScreenshotImages {
+        let maps = HashMap::from([("ze_example_v1".to_string(), url.to_string())]);
+        ScreenshotImages(HashMap::from([("440".to_string(), maps)]))
+    }
+
+    #[test]
+    fn screenshots_only_match_their_own_game() {
+        let images = screenshots("https://cdn.example.com/a.jpg");
+        assert_eq!(images.find("ze_example_v1", "440").unwrap().game_type, "440");
+        assert!(images.find("ze_example_v1", "730_cs2").is_none());
+        assert!(images.find("ze_example_v2", "440").is_none());
+    }
+
+    #[test]
+    fn replacing_a_screenshot_changes_its_thumbnail_name() {
+        let old = screenshots("https://cdn.example.com/a.jpg");
+        let new = screenshots("https://cdn.example.com/b.jpg");
+        let old_url = old.find("ze_example_v1", "440").unwrap().small;
+        let new_url = new.find("ze_example_v1", "440").unwrap().small;
+        assert_ne!(old_url, new_url);
+
+        let filename = new_url.strip_prefix("/thumbnails/small/").unwrap();
+        let (source, name) = filename.split_once("--").unwrap();
+        assert_eq!(name, "ze_example_v1.jpg");
+        assert_eq!(new.url_for_source("ze_example_v1", source), Some("https://cdn.example.com/b.jpg"));
+        assert_eq!(old.url_for_source("ze_example_v1", source), None);
+    }
 
     #[test]
     fn workshop_images_point_at_the_workshop_thumbnail_source() {

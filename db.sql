@@ -976,6 +976,14 @@ CREATE TABLE map_metadata(
     resolved_workshop_id BIGINT
 );
 
+CREATE TABLE map_image(
+    map VARCHAR(100) NOT NULL,
+    game VARCHAR(15) NOT NULL,
+    image_url TEXT NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (map, game)
+);
+
 CREATE TABLE server_player_counts (
     server_id VARCHAR(100),
     bucket_time TIMESTAMP WITH TIME ZONE,
@@ -1352,6 +1360,104 @@ CREATE TABLE external_data.runaway_points (
     points INTEGER NOT NULL,
     total_points INTEGER NOT NULL,
     fetched_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE TABLE external_data.player_stat_history (
+    source TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    player_id VARCHAR(100) NOT NULL,
+    recorded_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    stats JSONB NOT NULL,
+    PRIMARY KEY (source, source_id, recorded_at)
+);
+
+-- trigger args: source, id column, steam64 column, fetched at column, then the stat columns to keep
+CREATE OR REPLACE FUNCTION external_data.record_player_stats() RETURNS trigger AS $$
+DECLARE
+    fetched JSONB := to_jsonb(NEW);
+    fetched_at TIMESTAMPTZ := (fetched ->> TG_ARGV[3])::TIMESTAMPTZ;
+    kept JSONB;
+BEGIN
+    IF fetched_at IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT jsonb_object_agg(stat, fetched -> stat) INTO kept FROM unnest(TG_ARGV[4:]) AS stat;
+
+    UPDATE external_data.player_stat_history h
+    SET player_id = fetched ->> TG_ARGV[2], stats = kept
+    WHERE h.source = TG_ARGV[0] AND h.source_id = fetched ->> TG_ARGV[1]
+      AND h.recorded_at > fetched_at - INTERVAL '1 day'
+      AND h.recorded_at = (
+          SELECT MAX(l.recorded_at) FROM external_data.player_stat_history l
+          WHERE l.source = h.source AND l.source_id = h.source_id
+      );
+
+    IF NOT FOUND THEN
+        INSERT INTO external_data.player_stat_history(source, source_id, player_id, recorded_at, stats)
+        VALUES (TG_ARGV[0], fetched ->> TG_ARGV[1], fetched ->> TG_ARGV[2], fetched_at, kept);
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trigger_nide_stat_history_insert
+AFTER INSERT ON external_data.nide_players
+FOR EACH ROW EXECUTE FUNCTION external_data.record_player_stats(
+    'nide', 'user_id', 'steam_id', 'updated_at',
+    'points', 'rank', 'kills', 'deaths', 'headshots', 'shots_per_kill', 'weapon_accuracy',
+    'longest_kill_streak', 'longest_death_streak', 'total_connection_time'
+);
+
+CREATE TRIGGER trigger_nide_stat_history_update
+AFTER UPDATE ON external_data.nide_players
+FOR EACH ROW WHEN (
+    (OLD.points, OLD.kills, OLD.deaths, OLD.headshots, OLD.total_connection_time)
+    IS DISTINCT FROM (NEW.points, NEW.kills, NEW.deaths, NEW.headshots, NEW.total_connection_time)
+)
+EXECUTE FUNCTION external_data.record_player_stats(
+    'nide', 'user_id', 'steam_id', 'updated_at',
+    'points', 'rank', 'kills', 'deaths', 'headshots', 'shots_per_kill', 'weapon_accuracy',
+    'longest_kill_streak', 'longest_death_streak', 'total_connection_time'
+);
+
+CREATE TRIGGER trigger_mapeadores_stat_history_insert
+AFTER INSERT ON external_data.mapeadores_playtime
+FOR EACH ROW EXECUTE FUNCTION external_data.record_player_stats(
+    'mapeadores', 'steamid64', 'steamid64', 'fetched_at', 'minutes', 'position'
+);
+
+CREATE TRIGGER trigger_mapeadores_stat_history_update
+AFTER UPDATE ON external_data.mapeadores_playtime
+FOR EACH ROW WHEN (OLD.minutes IS DISTINCT FROM NEW.minutes)
+EXECUTE FUNCTION external_data.record_player_stats(
+    'mapeadores', 'steamid64', 'steamid64', 'fetched_at', 'minutes', 'position'
+);
+
+CREATE TRIGGER trigger_skial_stat_history_insert
+AFTER INSERT ON external_data.skial_ze_playtime
+FOR EACH ROW EXECUTE FUNCTION external_data.record_player_stats(
+    'skial', 'steamid64', 'steamid64', 'fetched_at', 'playtime', 'afk_time', 'na_share'
+);
+
+CREATE TRIGGER trigger_skial_stat_history_update
+AFTER UPDATE ON external_data.skial_ze_playtime
+FOR EACH ROW WHEN ((OLD.playtime, OLD.afk_time) IS DISTINCT FROM (NEW.playtime, NEW.afk_time))
+EXECUTE FUNCTION external_data.record_player_stats(
+    'skial', 'steamid64', 'steamid64', 'fetched_at', 'playtime', 'afk_time', 'na_share'
+);
+
+CREATE TRIGGER trigger_runaway_stat_history_insert
+AFTER INSERT ON external_data.runaway_points
+FOR EACH ROW EXECUTE FUNCTION external_data.record_player_stats(
+    'runaway', 'steamid64', 'steamid64', 'fetched_at', 'points', 'total_points'
+);
+
+CREATE TRIGGER trigger_runaway_stat_history_update
+AFTER UPDATE ON external_data.runaway_points
+FOR EACH ROW WHEN ((OLD.points, OLD.total_points) IS DISTINCT FROM (NEW.points, NEW.total_points))
+EXECUTE FUNCTION external_data.record_player_stats(
+    'runaway', 'steamid64', 'steamid64', 'fetched_at', 'points', 'total_points'
 );
 
 CREATE OR REPLACE FUNCTION website.apply_external_playtime(

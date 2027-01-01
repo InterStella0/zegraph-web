@@ -199,7 +199,7 @@ export default function ProfilePlaytimeHistory({ heatmapPromise, statsPromise }:
                         id="profile-history-summary"
                         summary={summary}
                         label={t('ariaLabel', { year: selectedYear })}
-                        className={`flex justify-center items-center ${SWAP}`}
+                        className={`pb-5 flex justify-center items-center ${SWAP}`}
                     >
                         <MapDailyHeatmap
                             days={yearDays}

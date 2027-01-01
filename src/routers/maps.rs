@@ -401,6 +401,7 @@ pub(crate) async fn assemble_global_maps(
 
     let images = get_map_images(&data.cache).await;
     let workshop_images = get_workshop_images(&data.pool, &data.cache).await;
+    let screenshots = get_screenshot_images(&data.pool, &data.cache).await;
     let mut names_by_game: HashMap<String, Vec<String>> = HashMap::new();
     for image in &images {
         names_by_game.entry(image.game_type.clone()).or_default().push(image.map_name.clone());
@@ -415,7 +416,7 @@ pub(crate) async fn assemble_global_maps(
                 games.push(server.game.clone());
             }
         }
-        let image = global_map_image(&row.map, &games, &images, &names_by_game)
+        let image = global_map_image(&row.map, &games, &screenshots, &images, &names_by_game)
             .or_else(|| workshop_images.contains_key(&row.map).then(|| {
                 MapImage::workshop(&row.map, games.first().map_or(GAME_TYPES[0], String::as_str))
             }));
@@ -470,9 +471,13 @@ pub(crate) async fn map_musics(pool: &Pool<Postgres>, map_name: &str) -> Result<
 }
 
 fn global_map_image(
-    map: &str, games: &[String], images: &[MapImage], names_by_game: &HashMap<String, Vec<String>>,
+    map: &str, games: &[String], screenshots: &ScreenshotImages, images: &[MapImage],
+    names_by_game: &HashMap<String, Vec<String>>,
 ) -> Option<MapImage> {
     games.iter().find_map(|game| {
+        if let Some(image) = screenshots.find(map, game) {
+            return Some(image)
+        }
         let names = names_by_game.get(game)?;
         let image_name = get_map_image(map, names)?;
         images.iter().find(|e| e.game_type == *game && e.map_name == image_name).cloned()
@@ -1209,13 +1214,16 @@ impl MapApi{
 
         response!(ok Some(rows.result.into()))
     }
-    /// The map image best matching this map's name, for the server's game type. Falls back to the
-    /// map's Steam Workshop preview when there is no match.
+    /// Our own screenshot of this map in the server's game, or the Vauff image best matching its name.
+    /// Falls back to the map's Steam Workshop preview when there is neither.
     #[oai(path="/servers/:server_id/maps/:map_name/images", method="get")]
     async fn get_server_map_images(
         &self, Data(app): Data<&AppData>, extract: MapExtractor
     ) -> Response<MapImage>{
         let game = extract.server.game.unwrap_or(String::from(GAME_TYPES[0]));
+        if let Some(image) = get_screenshot_images(&app.pool, &app.cache).await.find(&extract.map.map, &game) {
+            return response!(ok image)
+        }
         let maps: Vec<MapImage> = get_map_images(&app.cache)
             .await
             .into_iter()
@@ -1256,8 +1264,13 @@ impl MapApi{
             .map(|e| e.map_name.clone())
             .collect();
         let workshop_images = get_workshop_images(&app.pool, &app.cache).await;
+        let screenshots = get_screenshot_images(&app.pool, &app.cache).await;
         let mut result = HashMap::new();
         for map_name in maps.0 {
+            if let Some(image) = screenshots.find(&map_name, &game) {
+                result.insert(map_name, image);
+                continue
+            }
             let Some(map_image) = get_map_image(&map_name, &map_names) else {
                 if workshop_images.contains_key(&map_name) {
                     let image = MapImage::workshop(&map_name, &game);
