@@ -8,9 +8,9 @@ services:
   reverse:
     image: interstella0/ze-graph:reverse
     environment:
-      BACKEND_HOST: ${BACKEND_HOST:-backend}
-      FRONTEND_HOST: ${FRONTEND_HOST:-frontend}
-      QGIS_HOST: ${QGIS_HOST:-qgis-server}
+      BACKEND_HOST: ze_backend
+      FRONTEND_HOST: ze_frontend
+      QGIS_HOST: ze_qgis-server
     volumes:
       # Maps/characters are served from R2 in prod, so no local bind mounts here.
       - ${PUBLIC_FILES_PATH:-/front-ze/public}:/var/www/public/any:ro
