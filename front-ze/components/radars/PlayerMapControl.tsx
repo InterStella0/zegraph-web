@@ -1,10 +1,11 @@
 import {useState, useEffect} from 'react';
 import { GeoJSON, useMapEvents } from 'react-leaflet';
-import type { LatLng } from 'leaflet';
+import { latLng, type LatLng } from 'leaflet';
 import PlayerPopup, {PlayerPopupState, UNKNOWN_COUNTRY} from "./PlayerPopup.tsx";
 import {fetchUrl, intervalToServer} from "utils/generalUtils.ts";
 import {TemporalData} from "./TemporalController.tsx";
 import {useServerData} from "../../app/servers/[server_slug]/ServerDataProvider";
+import {clampToMercator} from "utils/terminator.ts";
 import type {CountryPlayers} from "types/radars";
 
 const COUNTRY_PATH_OPTIONS = {
@@ -79,7 +80,11 @@ export default function PlayerMapControl({ selection, showPopup = true }: { sele
     useMapEvents({ click: ({ latlng }) => select(latlng) });
 
     return <>
-        {popup?.countryData && <GeoJSON data={popup.countryData} pathOptions={COUNTRY_PATH_OPTIONS} />}
+        {popup?.countryData && <GeoJSON
+            data={popup.countryData}
+            pathOptions={COUNTRY_PATH_OPTIONS}
+            coordsToLatLng={([lng, lat]) => latLng(clampToMercator(lat), lng)}
+        />}
         {popup && showPopup && <PlayerPopup {...popup} onPageChange={changePage} />}
     </>;
 }
